@@ -40,6 +40,8 @@ MVP scaffold complete:
 - Send draft, settings and permission orchestration moved into dedicated ViewModels (`SendDraftViewModel`, `SettingsViewModel`, `PermissionViewModel`)
 - Local bill tracker with recurring bills, due buckets (overdue/today/week/upcoming), and AlarmManager-driven due notifications
 - Navigation state extraction into a dedicated `NavigationViewModel`
+- Bill edit lifecycle (update existing local bill rules/details without cloud sync)
+- Local insights dashboard for transaction/bill analytics (state mix, monthly spend, due-week exposure)
 
 ## Repository layout
 

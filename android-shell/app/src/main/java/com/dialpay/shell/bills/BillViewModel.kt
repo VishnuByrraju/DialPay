@@ -13,6 +13,7 @@ data class BillSection(
 )
 
 data class BillUiState(
+    val editingBillId: Long? = null,
     val titleInput: String = "",
     val amountInput: String = "",
     val noteInput: String = "",
@@ -65,7 +66,38 @@ class BillViewModel(
         _uiState.update { it.copy(reminderLeadDays = days.coerceAtLeast(0)) }
     }
 
-    fun createBill(): String {
+    fun beginEdit(bill: BillItem, nowMs: Long = System.currentTimeMillis()) {
+        val dueDays = ((bill.dueAtMs - nowMs) / (24L * 60L * 60L * 1000L)).toInt().coerceAtLeast(0)
+        _uiState.update {
+            it.copy(
+                editingBillId = bill.id,
+                titleInput = bill.title,
+                amountInput = InputValidation.formatRupees(bill.amountPaise),
+                noteInput = bill.note,
+                payeeHintInput = bill.payeeHint,
+                dueInDaysInput = dueDays.toString(),
+                repeatIntervalDays = bill.repeatIntervalDays,
+                reminderLeadDays = bill.reminderLeadDays,
+            )
+        }
+    }
+
+    fun cancelEdit() {
+        _uiState.update {
+            it.copy(
+                editingBillId = null,
+                titleInput = "",
+                amountInput = "",
+                noteInput = "",
+                payeeHintInput = "",
+                dueInDaysInput = "1",
+                repeatIntervalDays = 0,
+                reminderLeadDays = 1,
+            )
+        }
+    }
+
+    fun submitBill(): String {
         val state = _uiState.value
         val title = state.titleInput.trim()
         if (title.isBlank()) return "Bill title is required"
@@ -77,17 +109,32 @@ class BillViewModel(
             ?: return "Enter due days as a number"
         if (dueInDays < 0) return "Due days cannot be negative"
 
-        repository.create(
-            title = title,
-            amountPaise = amountPaise,
-            dueInDays = dueInDays,
-            repeatIntervalDays = state.repeatIntervalDays,
-            reminderLeadDays = state.reminderLeadDays,
-            note = state.noteInput,
-            payeeHint = state.payeeHintInput,
-        )
+        val edited = state.editingBillId
+        if (edited == null) {
+            repository.create(
+                title = title,
+                amountPaise = amountPaise,
+                dueInDays = dueInDays,
+                repeatIntervalDays = state.repeatIntervalDays,
+                reminderLeadDays = state.reminderLeadDays,
+                note = state.noteInput,
+                payeeHint = state.payeeHintInput,
+            )
+        } else {
+            repository.update(
+                id = edited,
+                title = title,
+                amountPaise = amountPaise,
+                dueInDays = dueInDays,
+                repeatIntervalDays = state.repeatIntervalDays,
+                reminderLeadDays = state.reminderLeadDays,
+                note = state.noteInput,
+                payeeHint = state.payeeHintInput,
+            ) ?: return "Bill not found"
+        }
         _uiState.update {
             it.copy(
+                editingBillId = null,
                 titleInput = "",
                 amountInput = "",
                 noteInput = "",
@@ -97,7 +144,7 @@ class BillViewModel(
             )
         }
         refresh()
-        return "Bill tracked locally"
+        return if (edited == null) "Bill tracked locally" else "Bill updated"
     }
 
     fun markPaid(id: Long): String {
@@ -118,6 +165,9 @@ class BillViewModel(
 
     fun delete(id: Long): String {
         repository.delete(id)
+        if (_uiState.value.editingBillId == id) {
+            cancelEdit()
+        }
         refresh()
         return "Bill removed"
     }

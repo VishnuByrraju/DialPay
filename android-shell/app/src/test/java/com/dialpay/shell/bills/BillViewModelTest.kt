@@ -7,21 +7,21 @@ import org.junit.Test
 class BillViewModelTest {
 
     @Test
-    fun createBill_requires_title_and_amount() {
+    fun submitBill_requires_title_and_amount() {
         val repo = FakeBillRepository()
         val vm = BillViewModel(repo)
 
         vm.setTitleInput("")
         vm.setAmountInput("100")
-        assertEquals("Bill title is required", vm.createBill())
+        assertEquals("Bill title is required", vm.submitBill())
 
         vm.setTitleInput("Electricity")
         vm.setAmountInput("bad")
-        assertEquals("Enter valid amount", vm.createBill())
+        assertEquals("Enter valid amount", vm.submitBill())
     }
 
     @Test
-    fun createBill_adds_bill_and_sections() {
+    fun submitBill_adds_bill_and_sections() {
         val repo = FakeBillRepository()
         val vm = BillViewModel(repo)
 
@@ -29,11 +29,31 @@ class BillViewModelTest {
         vm.setAmountInput("500")
         vm.setDueInDaysInput("2")
         vm.setRepeatInterval(30)
-        val message = vm.createBill()
+        val message = vm.submitBill()
 
         assertEquals("Bill tracked locally", message)
         assertEquals(1, vm.uiState.value.bills.size)
         assertTrue(vm.sections().isNotEmpty())
+    }
+
+    @Test
+    fun submitBill_updates_existing_bill_when_editing() {
+        val repo = FakeBillRepository()
+        val vm = BillViewModel(repo)
+
+        vm.setTitleInput("Electricity")
+        vm.setAmountInput("500")
+        vm.submitBill()
+        val existing = vm.uiState.value.bills.first()
+
+        vm.beginEdit(existing, nowMs = 1_000L)
+        vm.setTitleInput("Electricity updated")
+        vm.setAmountInput("650")
+
+        val message = vm.submitBill()
+
+        assertEquals("Bill updated", message)
+        assertEquals("Electricity updated", vm.uiState.value.bills.first().title)
     }
 
     private class FakeBillRepository : BillRepository {
@@ -66,6 +86,31 @@ class BillViewModelTest {
             )
             bills += bill
             return bill
+        }
+
+        override fun update(
+            id: Long,
+            title: String,
+            amountPaise: Long,
+            dueInDays: Int,
+            repeatIntervalDays: Int,
+            reminderLeadDays: Int,
+            note: String,
+            payeeHint: String,
+        ): BillItem? {
+            val index = bills.indexOfFirst { it.id == id }
+            if (index < 0) return null
+            val updated = bills[index].copy(
+                title = title,
+                amountPaise = amountPaise,
+                dueAtMs = BillPlanner.dueAfterDays(dueInDays, nowMs = 1_000L),
+                repeatIntervalDays = repeatIntervalDays,
+                reminderLeadDays = reminderLeadDays,
+                note = note,
+                payeeHint = payeeHint,
+            )
+            bills[index] = updated
+            return updated
         }
 
         override fun markPaid(id: Long): BillItem? {

@@ -71,6 +71,33 @@ class BillStore(context: Context) {
         }
     }
 
+    fun update(
+        id: Long,
+        title: String,
+        amountPaise: Long,
+        dueAtMs: Long,
+        repeatIntervalDays: Int,
+        reminderLeadDays: Int,
+        note: String,
+        payeeHint: String,
+    ): BillItem? {
+        val existing = findById(id) ?: return null
+        val updated = existing.copy(
+            title = title.trim(),
+            amountPaise = amountPaise,
+            dueAtMs = dueAtMs,
+            repeatIntervalDays = repeatIntervalDays.coerceAtLeast(0),
+            reminderLeadDays = reminderLeadDays.coerceAtLeast(0),
+            note = note.trim(),
+            payeeHint = payeeHint.trim(),
+            active = true,
+        )
+        runBlocking {
+            dao.insert(updated.toEntity())
+        }
+        return updated
+    }
+
     fun markPaid(id: Long): BillItem? {
         val bill = findById(id) ?: return null
         val paidAt = System.currentTimeMillis()

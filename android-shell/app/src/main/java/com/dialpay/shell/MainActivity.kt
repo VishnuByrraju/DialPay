@@ -52,6 +52,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.fragment.app.FragmentActivity
+import com.dialpay.shell.analytics.AnalyticsUiState
+import com.dialpay.shell.analytics.AnalyticsViewModel
+import com.dialpay.shell.analytics.LocalAnalyticsRepository
 import com.dialpay.shell.bills.BillPlanner
 import com.dialpay.shell.bills.BillSection
 import com.dialpay.shell.bills.BillItem
@@ -91,6 +94,7 @@ enum class DialPayScreen {
     Qr,
     Recipients,
     Bills,
+    Analytics,
     Confirm,
     Processing,
     Result,
@@ -258,11 +262,18 @@ private fun DialPayApp(
     val paymentViewModel: PaymentViewModel = viewModel(
         factory = PaymentViewModel.Factory(ussdRepository, paymentFlowRunner)
     )
+    val analyticsRepository = remember {
+        LocalAnalyticsRepository(historyRepository, billRepository)
+    }
+    val analyticsViewModel: AnalyticsViewModel = viewModel(
+        factory = AnalyticsViewModel.Factory(analyticsRepository)
+    )
     val historyUiState by historyViewModel.uiState.collectAsState()
     val historyDetailUiState by historyDetailViewModel.uiState.collectAsState()
     val recipientUiState by recipientViewModel.uiState.collectAsState()
     val paymentUiState by paymentViewModel.uiState.collectAsState()
     val billUiState by billViewModel.uiState.collectAsState()
+    val analyticsUiState by analyticsViewModel.uiState.collectAsState()
 
     LaunchedEffect(appLockEnabled) {
         appLockCoordinator.setEnabled(appLockEnabled)
@@ -289,6 +300,7 @@ private fun DialPayApp(
         historyEntries.clear()
         historyEntries.addAll(historyRepository.list())
         secureSnapshotStore.saveHistorySnapshot(historyEntries.toList())
+        analyticsViewModel.refresh()
     }
 
     fun refreshRecipients() {
@@ -553,10 +565,11 @@ private fun DialPayApp(
         secureSnapshotStore.clear()
         refreshHistory()
         refreshRecipients()
+        analyticsViewModel.refresh()
         historyViewModel.selectHistory(null)
         historyDetailViewModel.setNoteInput("")
         historyViewModel.setQuery("")
-        statusMessage = "Local history and recipients were cleared"
+        statusMessage = "Local history, recipients and bills were cleared"
         navigationViewModel.navigate(DialPayScreen.Result)
     }
 
@@ -615,6 +628,7 @@ private fun DialPayApp(
                 onScanQr = { navigationViewModel.navigate(DialPayScreen.Qr) },
                 onRecipients = { navigationViewModel.navigate(DialPayScreen.Recipients) },
                 onBills = { navigationViewModel.navigate(DialPayScreen.Bills) },
+                onAnalytics = { navigationViewModel.navigate(DialPayScreen.Analytics) },
                 onHistory = { navigationViewModel.navigate(DialPayScreen.History) },
                 onSettings = { navigationViewModel.navigate(DialPayScreen.Settings) },
                 onQuickRecipient = {
@@ -701,20 +715,26 @@ private fun DialPayApp(
                 onNoteChange = { billViewModel.setNoteInput(it) },
                 onRepeatChange = { billViewModel.setRepeatInterval(it) },
                 onLeadDaysChange = { billViewModel.setReminderLeadDays(it) },
-                onCreate = {
-                    statusMessage = billViewModel.createBill()
+                onSubmit = {
+                    statusMessage = billViewModel.submitBill()
+                    analyticsViewModel.refresh()
                     navigationViewModel.navigate(DialPayScreen.Result)
                 },
+                onStartEdit = { billViewModel.beginEdit(it) },
+                onCancelEdit = { billViewModel.cancelEdit() },
                 onMarkPaid = {
                     statusMessage = billViewModel.markPaid(it.id)
+                    analyticsViewModel.refresh()
                     navigationViewModel.navigate(DialPayScreen.Result)
                 },
                 onSnooze = {
                     statusMessage = billViewModel.snooze(it.id, 1)
+                    analyticsViewModel.refresh()
                     navigationViewModel.navigate(DialPayScreen.Result)
                 },
                 onDelete = {
                     statusMessage = billViewModel.delete(it.id)
+                    analyticsViewModel.refresh()
                     navigationViewModel.navigate(DialPayScreen.Result)
                 },
                 onPayNow = {
@@ -728,6 +748,13 @@ private fun DialPayApp(
                         navigationViewModel.navigate(DialPayScreen.Send)
                     }
                 },
+                onBack = { navigationViewModel.navigate(DialPayScreen.Home) },
+            )
+
+            DialPayScreen.Analytics -> AnalyticsScreen(
+                paddingValues = paddingValues,
+                state = analyticsUiState,
+                onRefresh = { analyticsViewModel.refresh() },
                 onBack = { navigationViewModel.navigate(DialPayScreen.Home) },
             )
 
@@ -870,6 +897,7 @@ private fun HomeScreen(
     onScanQr: () -> Unit,
     onRecipients: () -> Unit,
     onBills: () -> Unit,
+    onAnalytics: () -> Unit,
     onHistory: () -> Unit,
     onSettings: () -> Unit,
     onQuickRecipient: (SavedRecipient) -> Unit,
@@ -918,6 +946,9 @@ private fun HomeScreen(
         }
         Button(onClick = onBills, modifier = Modifier.fillMaxWidth()) {
             Text("Bills")
+        }
+        Button(onClick = onAnalytics, modifier = Modifier.fillMaxWidth()) {
+            Text("Insights")
         }
         Button(onClick = onCheckBalance, modifier = Modifier.fillMaxWidth()) {
             Text("Check Balance")
@@ -1142,7 +1173,9 @@ private fun BillsScreen(
     onNoteChange: (String) -> Unit,
     onRepeatChange: (Int) -> Unit,
     onLeadDaysChange: (Int) -> Unit,
-    onCreate: () -> Unit,
+    onSubmit: () -> Unit,
+    onStartEdit: (BillItem) -> Unit,
+    onCancelEdit: () -> Unit,
     onMarkPaid: (BillItem) -> Unit,
     onSnooze: (BillItem) -> Unit,
     onDelete: (BillItem) -> Unit,
@@ -1215,8 +1248,13 @@ private fun BillsScreen(
                     TextButton(onClick = { onLeadDaysChange(2) }) { Text("2 days before") }
                 }
 
-                Button(onClick = onCreate, modifier = Modifier.fillMaxWidth()) {
-                    Text("Add bill")
+                Button(onClick = onSubmit, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (state.editingBillId == null) "Add bill" else "Update bill")
+                }
+                if (state.editingBillId != null) {
+                    TextButton(onClick = onCancelEdit, modifier = Modifier.fillMaxWidth()) {
+                        Text("Cancel edit")
+                    }
                 }
             }
         }
@@ -1251,6 +1289,7 @@ private fun BillsScreen(
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     TextButton(onClick = { onPayNow(bill) }) { Text("Pay now") }
+                                    TextButton(onClick = { onStartEdit(bill) }) { Text("Edit") }
                                     TextButton(onClick = { onDelete(bill) }) { Text("Delete") }
                                 }
                             }
@@ -1261,6 +1300,63 @@ private fun BillsScreen(
         }
 
         TextButton(onClick = onBack) { Text("Back") }
+    }
+}
+
+@Composable
+private fun AnalyticsScreen(
+    paddingValues: PaddingValues,
+    state: AnalyticsUiState,
+    onRefresh: () -> Unit,
+    onBack: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(paddingValues)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Insights")
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Transactions: ${state.totalTransactions}")
+                Text("Confirmed volume: ₹${InputValidation.formatRupees(state.confirmedVolumePaise)}")
+                Text("Confirmed: ${state.stateCounts[TransactionState.Confirmed] ?: 0}")
+                Text("Pending: ${state.stateCounts[TransactionState.Pending] ?: 0}")
+                Text("Failed: ${state.stateCounts[TransactionState.Failed] ?: 0}")
+                Text("Unknown: ${state.stateCounts[TransactionState.Unknown] ?: 0}")
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Bills")
+                Text("Active: ${state.activeBills}")
+                Text("Overdue: ${state.overdueBills}")
+                Text("Due this week: ${state.dueThisWeekBills}")
+                Text("Due this week amount: ₹${InputValidation.formatRupees(state.dueThisWeekAmountPaise)}")
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Recent monthly spend")
+                if (state.monthlySpend.isEmpty()) {
+                    Text("No data yet")
+                } else {
+                    state.monthlySpend.forEach { row ->
+                        Text("${row.monthLabel}: ₹${InputValidation.formatRupees(row.totalPaise)}")
+                    }
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onRefresh) { Text("Refresh") }
+            TextButton(onClick = onBack) { Text("Back") }
+        }
     }
 }
 

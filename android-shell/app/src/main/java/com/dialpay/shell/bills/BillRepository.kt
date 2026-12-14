@@ -2,6 +2,7 @@ package com.dialpay.shell.bills
 
 interface BillRepository {
     fun listActive(): List<BillItem>
+
     fun create(
         title: String,
         amountPaise: Long,
@@ -11,6 +12,17 @@ interface BillRepository {
         note: String,
         payeeHint: String,
     ): BillItem
+
+    fun update(
+        id: Long,
+        title: String,
+        amountPaise: Long,
+        dueInDays: Int,
+        repeatIntervalDays: Int,
+        reminderLeadDays: Int,
+        note: String,
+        payeeHint: String,
+    ): BillItem?
 
     fun markPaid(id: Long): BillItem?
     fun snooze(id: Long, days: Int): BillItem?
@@ -44,6 +56,30 @@ class LocalBillRepository(
         )
         scheduler.schedule(bill)
         return bill
+    }
+
+    override fun update(
+        id: Long,
+        title: String,
+        amountPaise: Long,
+        dueInDays: Int,
+        repeatIntervalDays: Int,
+        reminderLeadDays: Int,
+        note: String,
+        payeeHint: String,
+    ): BillItem? {
+        val updated = store.update(
+            id = id,
+            title = title,
+            amountPaise = amountPaise,
+            dueAtMs = BillPlanner.dueAfterDays(dueInDays),
+            repeatIntervalDays = repeatIntervalDays,
+            reminderLeadDays = reminderLeadDays,
+            note = note,
+            payeeHint = payeeHint,
+        ) ?: return null
+        scheduler.schedule(updated)
+        return updated
     }
 
     override fun markPaid(id: Long): BillItem? {
