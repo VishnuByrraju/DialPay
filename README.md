@@ -31,6 +31,7 @@ MVP scaffold complete:
 - Dual-SIM preference selection in Settings with subscription-aware USSD requests
 - Transaction-state model (`Attempted`, `Pending`, `Confirmed`, `Failed`, `Unknown`) with response classification heuristics
 - History reconciliation details UI with manual state correction and SIM/response context
+- Initial ViewModel/repository seams for payment orchestration and history workflows (DI-ready path)
 
 ## Repository layout
 
