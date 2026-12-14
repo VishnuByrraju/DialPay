@@ -59,6 +59,8 @@ cd android-shell
 pwsh ./scripts/package-all.ps1
 ```
 
+`package-all.ps1` also builds Rust Android `.so` files and verifies they are present inside the generated APK and AAB.
+
 ## Android integration
 
 The app uses Android public telephony API to trigger USSD:

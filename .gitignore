@@ -8,6 +8,7 @@ Cargo.lock
 .gradle/
 local.properties
 **/build/
+android-shell/app/src/main/jniLibs/
 *.keystore
 *.jks
 
