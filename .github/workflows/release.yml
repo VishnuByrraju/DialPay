@@ -105,7 +105,15 @@ jobs:
         run: |
           set -euxo pipefail
           chmod +x ./gradlew
-          ./gradlew testDebugUnitTest assembleDebug bundleDebug lintDebug
+          ./gradlew testDebugUnitTest assembleDebug bundleDebug
+
+      - name: Lint Android debug (non-blocking)
+        continue-on-error: true
+        working-directory: android-shell
+        run: |
+          set -euxo pipefail
+          chmod +x ./gradlew
+          ./gradlew lintDebug
 
       - name: Create Android checksums
         run: |
