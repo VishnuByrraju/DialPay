@@ -38,6 +38,8 @@ MVP scaffold complete:
 - Recipient flow extraction into `RecipientViewModel` + repository seam (recipients/reminders)
 - Rule-based recurring reminders (weekly/monthly repeat scheduling handled locally on-device)
 - Send draft, settings and permission orchestration moved into dedicated ViewModels (`SendDraftViewModel`, `SettingsViewModel`, `PermissionViewModel`)
+- Local bill tracker with recurring bills, due buckets (overdue/today/week/upcoming), and AlarmManager-driven due notifications
+- Navigation state extraction into a dedicated `NavigationViewModel`
 
 ## Repository layout
 

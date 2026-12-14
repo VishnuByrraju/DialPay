@@ -1,0 +1,96 @@
+package com.dialpay.shell.bills
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BillViewModelTest {
+
+    @Test
+    fun createBill_requires_title_and_amount() {
+        val repo = FakeBillRepository()
+        val vm = BillViewModel(repo)
+
+        vm.setTitleInput("")
+        vm.setAmountInput("100")
+        assertEquals("Bill title is required", vm.createBill())
+
+        vm.setTitleInput("Electricity")
+        vm.setAmountInput("bad")
+        assertEquals("Enter valid amount", vm.createBill())
+    }
+
+    @Test
+    fun createBill_adds_bill_and_sections() {
+        val repo = FakeBillRepository()
+        val vm = BillViewModel(repo)
+
+        vm.setTitleInput("Electricity")
+        vm.setAmountInput("500")
+        vm.setDueInDaysInput("2")
+        vm.setRepeatInterval(30)
+        val message = vm.createBill()
+
+        assertEquals("Bill tracked locally", message)
+        assertEquals(1, vm.uiState.value.bills.size)
+        assertTrue(vm.sections().isNotEmpty())
+    }
+
+    private class FakeBillRepository : BillRepository {
+        private val bills = mutableListOf<BillItem>()
+        private var nextId = 1L
+
+        override fun listActive(): List<BillItem> = bills.filter { it.active }.toList()
+
+        override fun create(
+            title: String,
+            amountPaise: Long,
+            dueInDays: Int,
+            repeatIntervalDays: Int,
+            reminderLeadDays: Int,
+            note: String,
+            payeeHint: String,
+        ): BillItem {
+            val bill = BillItem(
+                id = nextId++,
+                title = title,
+                amountPaise = amountPaise,
+                dueAtMs = BillPlanner.dueAfterDays(dueInDays, nowMs = 1_000L),
+                repeatIntervalDays = repeatIntervalDays,
+                reminderLeadDays = reminderLeadDays,
+                note = note,
+                payeeHint = payeeHint,
+                active = true,
+                createdAtMs = 1_000L,
+                lastPaidAtMs = 0L,
+            )
+            bills += bill
+            return bill
+        }
+
+        override fun markPaid(id: Long): BillItem? {
+            val index = bills.indexOfFirst { it.id == id }
+            if (index < 0) return null
+            val updated = bills[index].copy(active = false, lastPaidAtMs = 2_000L)
+            bills[index] = updated
+            return updated
+        }
+
+        override fun snooze(id: Long, days: Int): BillItem? {
+            val index = bills.indexOfFirst { it.id == id }
+            if (index < 0) return null
+            val updated = bills[index].copy(dueAtMs = BillPlanner.dueAfterDays(days, nowMs = 3_000L))
+            bills[index] = updated
+            return updated
+        }
+
+        override fun delete(id: Long) {
+            bills.removeAll { it.id == id }
+        }
+
+        override fun clear() {
+            bills.clear()
+        }
+    }
+}
+

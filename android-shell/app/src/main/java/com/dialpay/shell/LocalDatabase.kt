@@ -61,6 +61,24 @@ data class ScheduledReminderEntity(
     val active: Boolean,
 )
 
+@Entity(
+    tableName = "bills",
+    indices = [Index("dueAtMs"), Index("active")],
+)
+data class BillEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val amountPaise: Long,
+    val dueAtMs: Long,
+    val repeatIntervalDays: Int,
+    val reminderLeadDays: Int,
+    val note: String,
+    val payeeHint: String,
+    val active: Boolean,
+    val createdAtMs: Long,
+    val lastPaidAtMs: Long,
+)
+
 @Dao
 interface HistoryDao {
     @Query("SELECT * FROM history_entries ORDER BY completedAtMs DESC LIMIT :limit")
@@ -148,14 +166,36 @@ interface ReminderDao {
     suspend fun clear()
 }
 
+@Dao
+interface BillDao {
+    @Query("SELECT * FROM bills WHERE active = 1 ORDER BY dueAtMs ASC")
+    suspend fun listActive(): List<BillEntity>
+
+    @Query("SELECT * FROM bills WHERE id = :id LIMIT 1")
+    suspend fun findById(id: Long): BillEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(bill: BillEntity): Long
+
+    @Query("UPDATE bills SET active = 0 WHERE id = :id")
+    suspend fun deactivate(id: Long)
+
+    @Query("DELETE FROM bills WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM bills")
+    suspend fun clear()
+}
+
 @Database(
     entities = [
         HistoryEntity::class,
         RecipientEntity::class,
         HistoryAuditEventEntity::class,
         ScheduledReminderEntity::class,
+        BillEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class DialPayDatabase : RoomDatabase() {
@@ -163,6 +203,7 @@ abstract class DialPayDatabase : RoomDatabase() {
     abstract fun recipientDao(): RecipientDao
     abstract fun historyAuditDao(): HistoryAuditDao
     abstract fun reminderDao(): ReminderDao
+    abstract fun billDao(): BillDao
 
     companion object {
         @Volatile
@@ -174,7 +215,13 @@ abstract class DialPayDatabase : RoomDatabase() {
                     context.applicationContext,
                     DialPayDatabase::class.java,
                     "dialpay_local.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                ).addMigrations(
+                    MIGRATION_1_2,
+                    MIGRATION_2_3,
+                    MIGRATION_3_4,
+                    MIGRATION_4_5,
+                    MIGRATION_5_6,
+                )
                     .build().also { INSTANCE = it }
             }
         }
@@ -229,6 +276,27 @@ abstract class DialPayDatabase : RoomDatabase() {
                     "ALTER TABLE scheduled_reminders " +
                         "ADD COLUMN repeatIntervalDays INTEGER NOT NULL DEFAULT 0"
                 )
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS bills (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "title TEXT NOT NULL, " +
+                        "amountPaise INTEGER NOT NULL, " +
+                        "dueAtMs INTEGER NOT NULL, " +
+                        "repeatIntervalDays INTEGER NOT NULL, " +
+                        "reminderLeadDays INTEGER NOT NULL, " +
+                        "note TEXT NOT NULL, " +
+                        "payeeHint TEXT NOT NULL, " +
+                        "active INTEGER NOT NULL, " +
+                        "createdAtMs INTEGER NOT NULL, " +
+                        "lastPaidAtMs INTEGER NOT NULL)"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_bills_dueAtMs ON bills(dueAtMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_bills_active ON bills(active)")
             }
         }
     }

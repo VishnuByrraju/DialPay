@@ -52,9 +52,19 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.fragment.app.FragmentActivity
+import com.dialpay.shell.bills.BillPlanner
+import com.dialpay.shell.bills.BillSection
+import com.dialpay.shell.bills.BillItem
+import com.dialpay.shell.bills.BillReminderScheduler
+import com.dialpay.shell.bills.BillRepository
+import com.dialpay.shell.bills.BillStore
+import com.dialpay.shell.bills.BillUiState
+import com.dialpay.shell.bills.BillViewModel
+import com.dialpay.shell.bills.LocalBillRepository
 import com.dialpay.shell.history.HistoryDetailViewModel
 import com.dialpay.shell.history.HistoryViewModel
 import com.dialpay.shell.history.LocalHistoryRepository
+import com.dialpay.shell.navigation.NavigationViewModel
 import com.dialpay.shell.payment.BridgeUssdSessionRepository
 import com.dialpay.shell.payment.PaymentFlowRunner
 import com.dialpay.shell.payment.PaymentViewModel
@@ -75,11 +85,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class DialPayScreen {
+enum class DialPayScreen {
     Home,
     Send,
     Qr,
     Recipients,
+    Bills,
     Confirm,
     Processing,
     Result,
@@ -96,6 +107,8 @@ class MainActivity : FragmentActivity() {
     private lateinit var recipientStore: RecipientStore
     private lateinit var reminderStore: ReminderStore
     private lateinit var reminderScheduler: ReminderScheduler
+    private lateinit var billStore: BillStore
+    private lateinit var billReminderScheduler: BillReminderScheduler
     private lateinit var secureSnapshotStore: SecureSnapshotStore
     private val rustEngine: RustBridge by lazy { RustBridge.createDefault() }
 
@@ -107,6 +120,8 @@ class MainActivity : FragmentActivity() {
         recipientStore = RecipientStore(this, settingsStore)
         reminderStore = ReminderStore(this)
         reminderScheduler = ReminderScheduler(this)
+        billStore = BillStore(this)
+        billReminderScheduler = BillReminderScheduler(this)
         secureSnapshotStore = SecureSnapshotStore(this)
 
         setContent {
@@ -117,6 +132,8 @@ class MainActivity : FragmentActivity() {
                 recipientStore = recipientStore,
                 reminderStore = reminderStore,
                 reminderScheduler = reminderScheduler,
+                billStore = billStore,
+                billReminderScheduler = billReminderScheduler,
                 settingsStore = settingsStore,
                 secureSnapshotStore = secureSnapshotStore,
             )
@@ -137,6 +154,8 @@ private fun DialPayRoot(
     recipientStore: RecipientStore,
     reminderStore: ReminderStore,
     reminderScheduler: ReminderScheduler,
+    billStore: BillStore,
+    billReminderScheduler: BillReminderScheduler,
     settingsStore: SettingsStore,
     secureSnapshotStore: SecureSnapshotStore,
 ) {
@@ -156,6 +175,8 @@ private fun DialPayRoot(
                 recipientStore = recipientStore,
                 reminderStore = reminderStore,
                 reminderScheduler = reminderScheduler,
+                billStore = billStore,
+                billReminderScheduler = billReminderScheduler,
                 settingsStore = settingsStore,
                 secureSnapshotStore = secureSnapshotStore,
                 currentThemeMode = mode,
@@ -177,6 +198,8 @@ private fun DialPayApp(
     recipientStore: RecipientStore,
     reminderStore: ReminderStore,
     reminderScheduler: ReminderScheduler,
+    billStore: BillStore,
+    billReminderScheduler: BillReminderScheduler,
     settingsStore: SettingsStore,
     secureSnapshotStore: SecureSnapshotStore,
     currentThemeMode: AppThemeMode,
@@ -185,11 +208,14 @@ private fun DialPayApp(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var screenName by rememberSaveable { mutableStateOf(DialPayScreen.Home.name) }
     var statusMessage by rememberSaveable { mutableStateOf("Ready") }
 
     val settingsRepository = remember { LocalSettingsRepository(settingsStore) }
     val sendDraftRepository = remember { LocalSendDraftRepository(settingsStore) }
+    val billRepository: BillRepository = remember {
+        LocalBillRepository(billStore, billReminderScheduler)
+    }
+    val navigationViewModel: NavigationViewModel = viewModel()
     val settingsViewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.Factory(settingsRepository)
     )
@@ -197,7 +223,11 @@ private fun DialPayApp(
         factory = SendDraftViewModel.Factory(sendDraftRepository)
     )
     val permissionViewModel: PermissionViewModel = viewModel()
+    val billViewModel: BillViewModel = viewModel(
+        factory = BillViewModel.Factory(billRepository)
+    )
 
+    val navigationUiState by navigationViewModel.uiState.collectAsState()
     val settingsUiState by settingsViewModel.uiState.collectAsState()
     val sendDraftUiState by sendDraftViewModel.uiState.collectAsState()
     val appLockEnabled = settingsUiState.appLockEnabled
@@ -232,6 +262,7 @@ private fun DialPayApp(
     val historyDetailUiState by historyDetailViewModel.uiState.collectAsState()
     val recipientUiState by recipientViewModel.uiState.collectAsState()
     val paymentUiState by paymentViewModel.uiState.collectAsState()
+    val billUiState by billViewModel.uiState.collectAsState()
 
     LaunchedEffect(appLockEnabled) {
         appLockCoordinator.setEnabled(appLockEnabled)
@@ -329,7 +360,7 @@ private fun DialPayApp(
             sendDraftViewModel.clearPin()
         }
 
-        screenName = DialPayScreen.Result.name
+        navigationViewModel.navigate(DialPayScreen.Result)
     }
 
     suspend fun executeQuickUssd(title: String, requestCode: String) {
@@ -338,14 +369,14 @@ private fun DialPayApp(
         trace.clear()
         trace.addAll(result.trace)
         statusMessage = result.message
-        screenName = DialPayScreen.Result.name
+        navigationViewModel.navigate(DialPayScreen.Result)
     }
 
     fun unlockApp() {
         val activity = context as? FragmentActivity
         if (activity == null) {
             statusMessage = "Unable to start biometric authentication"
-            screenName = DialPayScreen.Result.name
+            navigationViewModel.navigate(DialPayScreen.Result)
             return
         }
 
@@ -357,7 +388,7 @@ private fun DialPayApp(
             },
             onFailure = {
                 statusMessage = it
-                screenName = DialPayScreen.Result.name
+                navigationViewModel.navigate(DialPayScreen.Result)
             }
         )
     }
@@ -368,12 +399,12 @@ private fun DialPayApp(
         if (granted) {
             when (val action = permissionViewModel.consumePendingCallAction()) {
                 is PendingCallAction.SendMoney -> {
-                    screenName = DialPayScreen.Processing.name
+                    navigationViewModel.navigate(DialPayScreen.Processing)
                     scope.launch { executePaymentFlow() }
                 }
 
                 is PendingCallAction.QuickUssd -> {
-                    screenName = DialPayScreen.Processing.name
+                    navigationViewModel.navigate(DialPayScreen.Processing)
                     scope.launch {
                         executeQuickUssd(
                             title = action.title,
@@ -388,7 +419,7 @@ private fun DialPayApp(
         } else {
             permissionViewModel.consumePendingCallAction()
             statusMessage = "CALL_PHONE permission is required for USSD mode"
-            screenName = DialPayScreen.Result.name
+            navigationViewModel.navigate(DialPayScreen.Result)
         }
     }
 
@@ -397,7 +428,7 @@ private fun DialPayApp(
     ) { granted ->
         if (!granted) {
             statusMessage = "Camera permission is required for QR scanning"
-            screenName = DialPayScreen.Result.name
+            navigationViewModel.navigate(DialPayScreen.Result)
         }
     }
 
@@ -408,7 +439,7 @@ private fun DialPayApp(
             refreshSimSubscriptions()
         } else {
             statusMessage = "Phone state permission is required to list dual-SIM options"
-            screenName = DialPayScreen.Result.name
+            navigationViewModel.navigate(DialPayScreen.Result)
         }
     }
 
@@ -426,11 +457,11 @@ private fun DialPayApp(
                     days = pendingReminder.days,
                     repeatDays = pendingReminder.repeatDays,
                 )
-                screenName = DialPayScreen.Result.name
+                navigationViewModel.navigate(DialPayScreen.Result)
             }
         } else if (!granted && pendingReminder != null) {
             statusMessage = "Notification permission denied. Reminder was not scheduled"
-            screenName = DialPayScreen.Result.name
+            navigationViewModel.navigate(DialPayScreen.Result)
         }
     }
 
@@ -449,18 +480,18 @@ private fun DialPayApp(
             days = days,
             repeatDays = repeatDays,
         )
-        screenName = DialPayScreen.Result.name
+        navigationViewModel.navigate(DialPayScreen.Result)
     }
 
     fun cancelRecipientReminder(recipientItem: SavedRecipient) {
         statusMessage = recipientViewModel.cancelReminder(recipientItem)
-        screenName = DialPayScreen.Result.name
+        navigationViewModel.navigate(DialPayScreen.Result)
     }
 
     fun startQuickUssd(title: String, requestCode: String) {
         if (!paymentViewModel.canAttemptUssd()) {
             statusMessage = "USSD is unavailable on this device"
-            screenName = DialPayScreen.Result.name
+            navigationViewModel.navigate(DialPayScreen.Result)
             return
         }
 
@@ -470,7 +501,7 @@ private fun DialPayApp(
             return
         }
 
-        screenName = DialPayScreen.Processing.name
+        navigationViewModel.navigate(DialPayScreen.Processing)
         scope.launch {
             executeQuickUssd(
                 title = title,
@@ -483,13 +514,13 @@ private fun DialPayApp(
         val inputError = sendDraftViewModel.validateDraft()
         if (inputError != null) {
             statusMessage = inputError
-            screenName = DialPayScreen.Result.name
+            navigationViewModel.navigate(DialPayScreen.Result)
             return
         }
 
         if (!paymentViewModel.canAttemptUssd()) {
             statusMessage = "USSD is unavailable on this device"
-            screenName = DialPayScreen.Result.name
+            navigationViewModel.navigate(DialPayScreen.Result)
             return
         }
 
@@ -499,7 +530,7 @@ private fun DialPayApp(
             return
         }
 
-        screenName = DialPayScreen.Processing.name
+        navigationViewModel.navigate(DialPayScreen.Processing)
         scope.launch { executePaymentFlow() }
     }
 
@@ -507,16 +538,17 @@ private fun DialPayApp(
         val parsed = sendDraftViewModel.applyQrPayload()
         parsed.onSuccess {
             statusMessage = it
-            screenName = DialPayScreen.Confirm.name
+            navigationViewModel.navigate(DialPayScreen.Confirm)
         }.onFailure {
             statusMessage = it.message ?: "Invalid QR payload"
-            screenName = DialPayScreen.Result.name
+            navigationViewModel.navigate(DialPayScreen.Result)
         }
     }
 
     fun clearLocalData() {
         historyRepository.clear()
         recipientViewModel.clearAll()
+        billViewModel.clearAll()
         permissionViewModel.clearAll()
         secureSnapshotStore.clear()
         refreshHistory()
@@ -525,23 +557,22 @@ private fun DialPayApp(
         historyDetailViewModel.setNoteInput("")
         historyViewModel.setQuery("")
         statusMessage = "Local history and recipients were cleared"
-        screenName = DialPayScreen.Result.name
+        navigationViewModel.navigate(DialPayScreen.Result)
     }
 
     fun exportHistoryCsv() {
         trace.clear()
         trace += historyViewModel.exportPreviewLines(limit = 40)
         statusMessage = "History CSV generated in-app preview"
-        screenName = DialPayScreen.Result.name
+        navigationViewModel.navigate(DialPayScreen.Result)
     }
 
     fun retryFromHistory(entry: HistoryEntry) {
         sendDraftViewModel.prefillFromHistory(entry)
-        screenName = DialPayScreen.Send.name
+        navigationViewModel.navigate(DialPayScreen.Send)
     }
 
-    val screen = runCatching { DialPayScreen.valueOf(screenName) }
-        .getOrElse { DialPayScreen.Home }
+    val screen = navigationUiState.screen
 
     val isLocked = appLockEnabled && appLockCoordinator.isLocked && lockNonce >= 0
     if (isLocked) {
@@ -562,7 +593,7 @@ private fun DialPayApp(
                 title = { Text("DialPay") },
                 actions = {
                     if (screen != DialPayScreen.Home) {
-                        TextButton(onClick = { screenName = DialPayScreen.Home.name }) {
+                        TextButton(onClick = { navigationViewModel.navigate(DialPayScreen.Home) }) {
                             Text("Home")
                         }
                     }
@@ -580,14 +611,15 @@ private fun DialPayApp(
                     simSubscriptions,
                 ),
                 recentRecipients = recipientUiState.recipients.take(3),
-                onSendMoney = { screenName = DialPayScreen.Send.name },
-                onScanQr = { screenName = DialPayScreen.Qr.name },
-                onRecipients = { screenName = DialPayScreen.Recipients.name },
-                onHistory = { screenName = DialPayScreen.History.name },
-                onSettings = { screenName = DialPayScreen.Settings.name },
+                onSendMoney = { navigationViewModel.navigate(DialPayScreen.Send) },
+                onScanQr = { navigationViewModel.navigate(DialPayScreen.Qr) },
+                onRecipients = { navigationViewModel.navigate(DialPayScreen.Recipients) },
+                onBills = { navigationViewModel.navigate(DialPayScreen.Bills) },
+                onHistory = { navigationViewModel.navigate(DialPayScreen.History) },
+                onSettings = { navigationViewModel.navigate(DialPayScreen.Settings) },
                 onQuickRecipient = {
                     sendDraftViewModel.prefillRecipient(it.value)
-                    screenName = DialPayScreen.Send.name
+                    navigationViewModel.navigate(DialPayScreen.Send)
                 },
                 onCheckBalance = {
                     startQuickUssd(
@@ -618,7 +650,7 @@ private fun DialPayApp(
                 onRequestCameraPermission = {
                     cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                 },
-                onBack = { screenName = DialPayScreen.Home.name },
+                onBack = { navigationViewModel.navigate(DialPayScreen.Home) },
                 onApply = { applyQrPayload() },
             )
 
@@ -635,13 +667,13 @@ private fun DialPayApp(
                 onSaveCurrent = {
                     statusMessage = recipientViewModel.saveCurrentRecipient(sendDraftUiState.recipient)
                     if (statusMessage == "Recipient saved") {
-                        screenName = DialPayScreen.Result.name
+                        navigationViewModel.navigate(DialPayScreen.Result)
                     }
                 },
                 onUseRecipient = {
                     recipientViewModel.useRecipient(it)
                     sendDraftViewModel.prefillRecipient(it.value)
-                    screenName = DialPayScreen.Send.name
+                    navigationViewModel.navigate(DialPayScreen.Send)
                 },
                 onToggleFavorite = {
                     recipientViewModel.toggleFavorite(it)
@@ -655,7 +687,48 @@ private fun DialPayApp(
                 onCancelReminder = { recipientItem ->
                     cancelRecipientReminder(recipientItem)
                 },
-                onBack = { screenName = DialPayScreen.Home.name },
+                onBack = { navigationViewModel.navigate(DialPayScreen.Home) },
+            )
+
+            DialPayScreen.Bills -> BillsScreen(
+                paddingValues = paddingValues,
+                state = billUiState,
+                sections = billViewModel.sections(),
+                onTitleChange = { billViewModel.setTitleInput(it) },
+                onAmountChange = { billViewModel.setAmountInput(it) },
+                onDueDaysChange = { billViewModel.setDueInDaysInput(it) },
+                onPayeeHintChange = { billViewModel.setPayeeHintInput(it) },
+                onNoteChange = { billViewModel.setNoteInput(it) },
+                onRepeatChange = { billViewModel.setRepeatInterval(it) },
+                onLeadDaysChange = { billViewModel.setReminderLeadDays(it) },
+                onCreate = {
+                    statusMessage = billViewModel.createBill()
+                    navigationViewModel.navigate(DialPayScreen.Result)
+                },
+                onMarkPaid = {
+                    statusMessage = billViewModel.markPaid(it.id)
+                    navigationViewModel.navigate(DialPayScreen.Result)
+                },
+                onSnooze = {
+                    statusMessage = billViewModel.snooze(it.id, 1)
+                    navigationViewModel.navigate(DialPayScreen.Result)
+                },
+                onDelete = {
+                    statusMessage = billViewModel.delete(it.id)
+                    navigationViewModel.navigate(DialPayScreen.Result)
+                },
+                onPayNow = {
+                    val payee = it.payeeHint.trim()
+                    if (payee.isBlank()) {
+                        statusMessage = "No payee hint set for this bill"
+                        navigationViewModel.navigate(DialPayScreen.Result)
+                    } else {
+                        sendDraftViewModel.prefillRecipient(payee)
+                        sendDraftViewModel.setAmount(InputValidation.formatRupees(it.amountPaise))
+                        navigationViewModel.navigate(DialPayScreen.Send)
+                    }
+                },
+                onBack = { navigationViewModel.navigate(DialPayScreen.Home) },
             )
 
             DialPayScreen.Send -> SendScreen(
@@ -672,8 +745,8 @@ private fun DialPayApp(
                 onAmountChange = { sendDraftViewModel.setAmount(it) },
                 onNoteChange = { sendDraftViewModel.setNote(it) },
                 onPinChange = { sendDraftViewModel.setPin(it) },
-                onBack = { screenName = DialPayScreen.Home.name },
-                onContinue = { screenName = DialPayScreen.Confirm.name }
+                onBack = { navigationViewModel.navigate(DialPayScreen.Home) },
+                onContinue = { navigationViewModel.navigate(DialPayScreen.Confirm) }
             )
 
             DialPayScreen.Confirm -> ConfirmScreen(
@@ -682,7 +755,7 @@ private fun DialPayApp(
                 recipient = sendDraftUiState.recipient,
                 amount = sendDraftUiState.amount,
                 note = sendDraftUiState.note,
-                onEdit = { screenName = DialPayScreen.Send.name },
+                onEdit = { navigationViewModel.navigate(DialPayScreen.Send) },
                 onPayNow = { startSendMoney() }
             )
 
@@ -692,7 +765,7 @@ private fun DialPayApp(
                 paddingValues = paddingValues,
                 message = statusMessage,
                 trace = trace,
-                onDone = { screenName = DialPayScreen.Home.name },
+                onDone = { navigationViewModel.navigate(DialPayScreen.Home) },
                 onManual = { ussdBridge.launchDialerFallback("*99#") }
             )
 
@@ -706,10 +779,10 @@ private fun DialPayApp(
                 onOpenDetail = {
                     historyViewModel.selectHistory(it)
                     historyDetailViewModel.open(it)
-                    screenName = DialPayScreen.HistoryDetail.name
+                    navigationViewModel.navigate(DialPayScreen.HistoryDetail)
                 },
                 onExport = { exportHistoryCsv() },
-                onBack = { screenName = DialPayScreen.Home.name }
+                onBack = { navigationViewModel.navigate(DialPayScreen.Home) }
             )
 
             DialPayScreen.HistoryDetail -> {
@@ -717,7 +790,7 @@ private fun DialPayApp(
                 if (detailEntry == null) {
                     HistoryDetailMissingScreen(
                         paddingValues = paddingValues,
-                        onBack = { screenName = DialPayScreen.History.name },
+                        onBack = { navigationViewModel.navigate(DialPayScreen.History) },
                     )
                 } else {
                     HistoryDetailScreen(
@@ -738,9 +811,9 @@ private fun DialPayApp(
                         onReconcile = { state ->
                             statusMessage = historyDetailViewModel.reconcile(state)
                             refreshHistory()
-                            screenName = DialPayScreen.History.name
+                            navigationViewModel.navigate(DialPayScreen.History)
                         },
-                        onBack = { screenName = DialPayScreen.History.name },
+                        onBack = { navigationViewModel.navigate(DialPayScreen.History) },
                     )
                 }
             }
@@ -780,7 +853,7 @@ private fun DialPayApp(
                     lockNonce += 1
                 },
                 onClearLocalData = { clearLocalData() },
-                onBack = { screenName = DialPayScreen.Home.name },
+                onBack = { navigationViewModel.navigate(DialPayScreen.Home) },
             )
         }
     }
@@ -796,6 +869,7 @@ private fun HomeScreen(
     onSendMoney: () -> Unit,
     onScanQr: () -> Unit,
     onRecipients: () -> Unit,
+    onBills: () -> Unit,
     onHistory: () -> Unit,
     onSettings: () -> Unit,
     onQuickRecipient: (SavedRecipient) -> Unit,
@@ -841,6 +915,9 @@ private fun HomeScreen(
         }
         Button(onClick = onRecipients, modifier = Modifier.fillMaxWidth()) {
             Text("Recipients")
+        }
+        Button(onClick = onBills, modifier = Modifier.fillMaxWidth()) {
+            Text("Bills")
         }
         Button(onClick = onCheckBalance, modifier = Modifier.fillMaxWidth()) {
             Text("Check Balance")
@@ -1042,6 +1119,140 @@ private fun RecipientsScreen(
                                 TextButton(onClick = { onScheduleReminder(item, 1, 30) }) { Text("Monthly") }
                                 TextButton(onClick = { onCancelReminder(item) }) { Text("Cancel reminder") }
                                 TextButton(onClick = { onDelete(item) }) { Text("Delete") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        TextButton(onClick = onBack) { Text("Back") }
+    }
+}
+
+@Composable
+private fun BillsScreen(
+    paddingValues: PaddingValues,
+    state: BillUiState,
+    sections: List<BillSection>,
+    onTitleChange: (String) -> Unit,
+    onAmountChange: (String) -> Unit,
+    onDueDaysChange: (String) -> Unit,
+    onPayeeHintChange: (String) -> Unit,
+    onNoteChange: (String) -> Unit,
+    onRepeatChange: (Int) -> Unit,
+    onLeadDaysChange: (Int) -> Unit,
+    onCreate: () -> Unit,
+    onMarkPaid: (BillItem) -> Unit,
+    onSnooze: (BillItem) -> Unit,
+    onDelete: (BillItem) -> Unit,
+    onPayNow: (BillItem) -> Unit,
+    onBack: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(paddingValues)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Bill Tracker")
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = state.titleInput,
+                    onValueChange = onTitleChange,
+                    label = { Text("Bill title") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = state.amountInput,
+                    onValueChange = onAmountChange,
+                    label = { Text("Amount (₹)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = state.dueInDaysInput,
+                    onValueChange = onDueDaysChange,
+                    label = { Text("Due in days") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = state.payeeHintInput,
+                    onValueChange = onPayeeHintChange,
+                    label = { Text("Payee hint (optional)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = state.noteInput,
+                    onValueChange = onNoteChange,
+                    label = { Text("Note (optional)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+
+                Text("Recurrence: ${BillPlanner.recurrenceLabel(state.repeatIntervalDays)}")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { onRepeatChange(0) }) { Text("One-time") }
+                    TextButton(onClick = { onRepeatChange(7) }) { Text("Weekly") }
+                    TextButton(onClick = { onRepeatChange(30) }) { Text("Monthly") }
+                }
+
+                Text("Reminder lead: ${state.reminderLeadDays} day(s)")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { onLeadDaysChange(0) }) { Text("Same day") }
+                    TextButton(onClick = { onLeadDaysChange(1) }) { Text("1 day before") }
+                    TextButton(onClick = { onLeadDaysChange(2) }) { Text("2 days before") }
+                }
+
+                Button(onClick = onCreate, modifier = Modifier.fillMaxWidth()) {
+                    Text("Add bill")
+                }
+            }
+        }
+
+        if (sections.isEmpty()) {
+            Text("No active bills")
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                sections.forEach { section ->
+                    item {
+                        Text(section.title)
+                    }
+                    items(section.items) { bill ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(bill.title)
+                                Text("Amount: ₹${InputValidation.formatRupees(bill.amountPaise)}")
+                                Text("Due: ${formatTimestamp(bill.dueAtMs)}")
+                                Text("Recurrence: ${BillPlanner.recurrenceLabel(bill.repeatIntervalDays)}")
+                                if (bill.payeeHint.isNotBlank()) {
+                                    Text("Payee: ${bill.payeeHint}")
+                                }
+                                if (bill.note.isNotBlank()) {
+                                    Text("Note: ${bill.note}")
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { onMarkPaid(bill) }) { Text("Mark paid") }
+                                    TextButton(onClick = { onSnooze(bill) }) { Text("Snooze 1d") }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = { onPayNow(bill) }) { Text("Pay now") }
+                                    TextButton(onClick = { onDelete(bill) }) { Text("Delete") }
+                                }
                             }
                         }
                     }
