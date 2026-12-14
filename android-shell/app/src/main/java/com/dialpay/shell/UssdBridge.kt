@@ -3,6 +3,7 @@ package com.dialpay.shell
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +12,14 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 class UssdBridge(private val context: Context) {
+
+    fun hasTelephonyFeature(): Boolean {
+        return context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+    }
+
+    fun canAttemptUssd(): Boolean {
+        return hasTelephonyFeature() && context.getSystemService(TelephonyManager::class.java) != null
+    }
 
     @SuppressLint("MissingPermission")
     fun sendUssd(request: String, callback: (Result<String>) -> Unit) {

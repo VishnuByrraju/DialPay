@@ -121,6 +121,8 @@ private fun DialPayApp(
     var methodName by rememberSaveable { mutableStateOf(RecipientMethod.UpiId.name) }
     var statusMessage by rememberSaveable { mutableStateOf("Ready") }
     var pendingExecution by rememberSaveable { mutableStateOf(false) }
+    var pendingQuickCode by rememberSaveable { mutableStateOf("") }
+    var pendingQuickTitle by rememberSaveable { mutableStateOf("") }
 
     val trace = remember { mutableStateListOf<String>() }
     val historyEntries = remember { mutableStateListOf<HistoryEntry>() }
@@ -191,10 +193,47 @@ private fun DialPayApp(
             pendingExecution = false
             screenName = DialPayScreen.Processing.name
             scope.launch { executePaymentFlow() }
+        } else if (granted && pendingQuickCode.isNotEmpty()) {
+            val quickTitle = pendingQuickTitle
+            val quickCode = pendingQuickCode
+            pendingQuickTitle = ""
+            pendingQuickCode = ""
+            screenName = DialPayScreen.Processing.name
+            scope.launch {
+                executeQuickUssd(
+                    title = quickTitle,
+                    requestCode = quickCode,
+                )
+            }
         } else if (!granted) {
             pendingExecution = false
+            pendingQuickTitle = ""
+            pendingQuickCode = ""
             statusMessage = "CALL_PHONE permission is required for USSD mode"
             screenName = DialPayScreen.Result.name
+        }
+    }
+
+    fun startQuickUssd(title: String, requestCode: String) {
+        if (!ussdBridge.canAttemptUssd()) {
+            statusMessage = "USSD is unavailable on this device"
+            screenName = DialPayScreen.Result.name
+            return
+        }
+
+        if (!hasCallPermission(context)) {
+            pendingQuickTitle = title
+            pendingQuickCode = requestCode
+            permissionLauncher.launch(Manifest.permission.CALL_PHONE)
+            return
+        }
+
+        screenName = DialPayScreen.Processing.name
+        scope.launch {
+            executeQuickUssd(
+                title = title,
+                requestCode = requestCode,
+            )
         }
     }
 
@@ -215,6 +254,12 @@ private fun DialPayApp(
         )
         if (inputError != null) {
             statusMessage = inputError
+            screenName = DialPayScreen.Result.name
+            return
+        }
+
+        if (!ussdBridge.canAttemptUssd()) {
+            statusMessage = "USSD is unavailable on this device"
             screenName = DialPayScreen.Result.name
             return
         }
@@ -252,31 +297,22 @@ private fun DialPayApp(
                 onSendMoney = { screenName = DialPayScreen.Send.name },
                 onHistory = { screenName = DialPayScreen.History.name },
                 onCheckBalance = {
-                    screenName = DialPayScreen.Processing.name
-                    scope.launch {
-                        executeQuickUssd(
-                            title = "Balance check",
-                            requestCode = "*99*3#"
-                        )
-                    }
+                    startQuickUssd(
+                        title = "Balance check",
+                        requestCode = "*99*3#"
+                    )
                 },
                 onMiniStatement = {
-                    screenName = DialPayScreen.Processing.name
-                    scope.launch {
-                        executeQuickUssd(
-                            title = "Mini statement",
-                            requestCode = "*99*6#"
-                        )
-                    }
+                    startQuickUssd(
+                        title = "Mini statement",
+                        requestCode = "*99*6#"
+                    )
                 },
                 onUpiPinMenu = {
-                    screenName = DialPayScreen.Processing.name
-                    scope.launch {
-                        executeQuickUssd(
-                            title = "UPI PIN",
-                            requestCode = "*99*7#"
-                        )
-                    }
+                    startQuickUssd(
+                        title = "UPI PIN",
+                        requestCode = "*99*7#"
+                    )
                 }
             )
 
