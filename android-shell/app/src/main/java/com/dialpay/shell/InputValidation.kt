@@ -1,16 +1,43 @@
 package com.dialpay.shell
 
 object InputValidation {
-    fun validateDraft(recipient: String, amount: String, pin: String): String? {
+    enum class RecipientMethod {
+        MobileNumber,
+        UpiId,
+    }
+
+    fun validateDraft(
+        recipient: String,
+        amount: String,
+        pin: String,
+        method: RecipientMethod? = null,
+        note: String = "",
+    ): String? {
         val recipientValue = recipient.trim()
         val pinValue = pin.trim()
+        val noteValue = note.trim()
 
         if (recipientValue.isEmpty()) return "Recipient is required"
 
-        val recipientIsVpa = recipientValue.contains('@') && recipientValue.length >= 5
-        val recipientIsPhone = recipientValue.length in 10..12 && recipientValue.all { it.isDigit() }
-        if (!recipientIsVpa && !recipientIsPhone) {
-            return "Recipient must be a VPA or 10-12 digit mobile number"
+        val recipientIsVpa = isVpa(recipientValue)
+        val recipientIsPhone = isPhone(recipientValue)
+
+        when (method) {
+            RecipientMethod.MobileNumber -> {
+                if (!recipientIsPhone) return "Recipient must be a 10-12 digit mobile number"
+            }
+            RecipientMethod.UpiId -> {
+                if (!recipientIsVpa) return "Recipient must be a valid UPI ID"
+            }
+            null -> {
+                if (!recipientIsVpa && !recipientIsPhone) {
+                    return "Recipient must be a VPA or 10-12 digit mobile number"
+                }
+            }
+        }
+
+        if (noteValue.length > 20) {
+            return "Note must be 20 characters or fewer"
         }
 
         val amountPaise = amountToPaise(amount)
@@ -55,6 +82,16 @@ object InputValidation {
         val rupees = amountPaise / 100
         val paise = amountPaise % 100
         return if (paise == 0L) rupees.toString() else "$rupees.${paise.toString().padStart(2, '0')}"
+    }
+
+    fun isPhone(value: String): Boolean {
+        val text = value.trim()
+        return text.length in 10..12 && text.all { it.isDigit() }
+    }
+
+    fun isVpa(value: String): Boolean {
+        val text = value.trim()
+        return text.contains('@') && text.length >= 5
     }
 }
 

@@ -61,9 +61,15 @@ private enum class DialPayScreen {
     History,
 }
 
+private enum class RecipientMethod {
+    UpiId,
+    MobileNumber,
+}
+
 private data class UssdRunResult(
     val success: Boolean,
     val message: String,
+    val historyStatus: String,
     val trace: List<String>,
 )
 
@@ -110,7 +116,9 @@ private fun DialPayApp(
     var screenName by rememberSaveable { mutableStateOf(DialPayScreen.Home.name) }
     var recipient by rememberSaveable { mutableStateOf("") }
     var amount by rememberSaveable { mutableStateOf("") }
+    var note by rememberSaveable { mutableStateOf("") }
     var pin by rememberSaveable { mutableStateOf("") }
+    var methodName by rememberSaveable { mutableStateOf(RecipientMethod.UpiId.name) }
     var statusMessage by rememberSaveable { mutableStateOf("Ready") }
     var pendingExecution by rememberSaveable { mutableStateOf(false) }
 
@@ -127,11 +135,16 @@ private fun DialPayApp(
     }
 
     suspend fun executePaymentFlow() {
+        val method = runCatching { RecipientMethod.valueOf(methodName) }
+            .getOrElse { RecipientMethod.UpiId }
+
         val runResult = runSendMoneyFlow(
             ussdBridge = ussdBridge,
             rustEngine = rustEngine,
+            method = method,
             recipient = recipient,
             amount = amount,
+            note = note,
             pin = pin,
         )
 
@@ -139,19 +152,35 @@ private fun DialPayApp(
         trace.addAll(runResult.trace)
         statusMessage = runResult.message
 
-        if (runResult.success) {
-            historyStore.prepend(
-                HistoryEntry(
-                    recipient = recipient.trim(),
-                    amountPaise = InputValidation.amountToPaise(amount) ?: 0L,
-                    completedAtMs = System.currentTimeMillis(),
-                    statusText = "Success"
-                )
+        historyStore.prepend(
+            HistoryEntry(
+                recipient = recipient.trim(),
+                amountPaise = InputValidation.amountToPaise(amount) ?: 0L,
+                completedAtMs = System.currentTimeMillis(),
+                statusText = runResult.historyStatus,
             )
-            refreshHistory()
+        )
+        refreshHistory()
+
+        if (runResult.success) {
             pin = ""
         }
 
+        screenName = DialPayScreen.Result.name
+    }
+
+    suspend fun executeQuickUssd(title: String, requestCode: String) {
+        trace.clear()
+        trace += "Dialing $requestCode"
+        val result = ussdBridge.sendUssdSuspend(requestCode)
+        result.onSuccess {
+            trace += "Response: ${it.take(240)}"
+            statusMessage = "$title response received"
+        }.onFailure {
+            trace += "USSD failed: ${it.message ?: "unknown error"}"
+            statusMessage = "$title failed. Opened dialer fallback."
+            ussdBridge.launchDialerFallback(requestCode)
+        }
         screenName = DialPayScreen.Result.name
     }
 
@@ -170,7 +199,20 @@ private fun DialPayApp(
     }
 
     fun startSendMoney() {
-        val inputError = InputValidation.validateDraft(recipient, amount, pin)
+        val method = runCatching { RecipientMethod.valueOf(methodName) }
+            .getOrElse { RecipientMethod.UpiId }
+        val validationMethod = when (method) {
+            RecipientMethod.MobileNumber -> InputValidation.RecipientMethod.MobileNumber
+            RecipientMethod.UpiId -> InputValidation.RecipientMethod.UpiId
+        }
+
+        val inputError = InputValidation.validateDraft(
+            recipient = recipient,
+            amount = amount,
+            pin = pin,
+            method = validationMethod,
+            note = note,
+        )
         if (inputError != null) {
             statusMessage = inputError
             screenName = DialPayScreen.Result.name
@@ -210,18 +252,46 @@ private fun DialPayApp(
                 onSendMoney = { screenName = DialPayScreen.Send.name },
                 onHistory = { screenName = DialPayScreen.History.name },
                 onCheckBalance = {
-                    statusMessage = "Balance check is available via your bank's *99# menu"
-                    screenName = DialPayScreen.Result.name
+                    screenName = DialPayScreen.Processing.name
+                    scope.launch {
+                        executeQuickUssd(
+                            title = "Balance check",
+                            requestCode = "*99*3#"
+                        )
+                    }
                 },
+                onMiniStatement = {
+                    screenName = DialPayScreen.Processing.name
+                    scope.launch {
+                        executeQuickUssd(
+                            title = "Mini statement",
+                            requestCode = "*99*6#"
+                        )
+                    }
+                },
+                onUpiPinMenu = {
+                    screenName = DialPayScreen.Processing.name
+                    scope.launch {
+                        executeQuickUssd(
+                            title = "UPI PIN",
+                            requestCode = "*99*7#"
+                        )
+                    }
+                }
             )
 
             DialPayScreen.Send -> SendScreen(
                 paddingValues = paddingValues,
+                method = runCatching { RecipientMethod.valueOf(methodName) }
+                    .getOrElse { RecipientMethod.UpiId },
                 recipient = recipient,
                 amount = amount,
+                note = note,
                 pin = pin,
+                onMethodChange = { methodName = it.name },
                 onRecipientChange = { recipient = it },
                 onAmountChange = { amount = it },
+                onNoteChange = { note = it },
                 onPinChange = { pin = it },
                 onBack = { screenName = DialPayScreen.Home.name },
                 onContinue = { screenName = DialPayScreen.Confirm.name }
@@ -229,8 +299,11 @@ private fun DialPayApp(
 
             DialPayScreen.Confirm -> ConfirmScreen(
                 paddingValues = paddingValues,
+                method = runCatching { RecipientMethod.valueOf(methodName) }
+                    .getOrElse { RecipientMethod.UpiId },
                 recipient = recipient,
                 amount = amount,
+                note = note,
                 onEdit = { screenName = DialPayScreen.Send.name },
                 onPayNow = { startSendMoney() }
             )
@@ -257,24 +330,43 @@ private fun DialPayApp(
 private suspend fun runSendMoneyFlow(
     ussdBridge: UssdBridge,
     rustEngine: RustBridge,
+    method: RecipientMethod,
     recipient: String,
     amount: String,
+    note: String,
     pin: String,
 ): UssdRunResult {
     val trace = mutableListOf<String>()
 
     return try {
-        val outboundPayloads = listOf(
-            rustEngine.start(),
-            rustEngine.submit("1"),
-            rustEngine.submit(recipient.trim()),
-            rustEngine.submit(amount.trim()),
-            rustEngine.submit(pin.trim()),
-            rustEngine.submit("1"),
+        val methodCode = when (method) {
+            RecipientMethod.MobileNumber -> "1"
+            RecipientMethod.UpiId -> "3"
+        }
+        val remarkPayload = note.trim().ifEmpty { "1" }
+
+        val outboundPayloads = mutableListOf<String>()
+        outboundPayloads += rustEngine.start()
+
+        val inputs = listOf(
+            "1",
+            methodCode,
+            recipient.trim(),
+            amount.trim(),
+            remarkPayload,
+            pin.trim(),
         )
 
+        inputs.forEach { input ->
+            val payload = rustEngine.submit(input)
+            if (payload.startsWith("ERR:")) {
+                throw IllegalStateException(payload.removePrefix("ERR:"))
+            }
+            outboundPayloads += payload
+        }
+
         outboundPayloads.forEachIndexed { index, payload ->
-            val isPinPayload = index == 4
+            val isPinPayload = index == outboundPayloads.lastIndex
             trace += "TX${index + 1}: ${if (isPinPayload) "****" else payload}"
 
             val response = ussdBridge.sendUssdSuspend(payload)
@@ -287,7 +379,8 @@ private suspend fun runSendMoneyFlow(
 
         UssdRunResult(
             success = true,
-            message = "USSD flow completed. Verify final status with your bank response.",
+            message = "USSD steps were sent. Check your bank's final confirmation message.",
+            historyStatus = "Pending verification",
             trace = trace,
         )
     } catch (error: Throwable) {
@@ -297,6 +390,7 @@ private suspend fun runSendMoneyFlow(
         UssdRunResult(
             success = false,
             message = "Automatic USSD control failed. Continue manually in dialer.",
+            historyStatus = "Manual fallback",
             trace = trace,
         )
     }
@@ -308,6 +402,8 @@ private fun HomeScreen(
     onSendMoney: () -> Unit,
     onHistory: () -> Unit,
     onCheckBalance: () -> Unit,
+    onMiniStatement: () -> Unit,
+    onUpiPinMenu: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -329,6 +425,12 @@ private fun HomeScreen(
         Button(onClick = onCheckBalance, modifier = Modifier.fillMaxWidth()) {
             Text("Check Balance")
         }
+        Button(onClick = onMiniStatement, modifier = Modifier.fillMaxWidth()) {
+            Text("Mini Statement")
+        }
+        Button(onClick = onUpiPinMenu, modifier = Modifier.fillMaxWidth()) {
+            Text("UPI PIN Menu")
+        }
         Button(onClick = onHistory, modifier = Modifier.fillMaxWidth()) {
             Text("Transaction History")
         }
@@ -338,11 +440,15 @@ private fun HomeScreen(
 @Composable
 private fun SendScreen(
     paddingValues: PaddingValues,
+    method: RecipientMethod,
     recipient: String,
     amount: String,
+    note: String,
     pin: String,
+    onMethodChange: (RecipientMethod) -> Unit,
     onRecipientChange: (String) -> Unit,
     onAmountChange: (String) -> Unit,
+    onNoteChange: (String) -> Unit,
     onPinChange: (String) -> Unit,
     onBack: () -> Unit,
     onContinue: () -> Unit,
@@ -356,10 +462,32 @@ private fun SendScreen(
     ) {
         Text("Send Money")
 
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = { onMethodChange(RecipientMethod.UpiId) },
+                enabled = method != RecipientMethod.UpiId,
+            ) {
+                Text("UPI ID")
+            }
+            Button(
+                onClick = { onMethodChange(RecipientMethod.MobileNumber) },
+                enabled = method != RecipientMethod.MobileNumber,
+            ) {
+                Text("Mobile")
+            }
+        }
+
         OutlinedTextField(
             value = recipient,
             onValueChange = onRecipientChange,
-            label = { Text("Recipient VPA or Mobile") },
+            label = {
+                Text(
+                    when (method) {
+                        RecipientMethod.UpiId -> "Recipient UPI ID"
+                        RecipientMethod.MobileNumber -> "Recipient mobile"
+                    }
+                )
+            },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -369,6 +497,14 @@ private fun SendScreen(
             onValueChange = onAmountChange,
             label = { Text("Amount (₹)") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = note,
+            onValueChange = onNoteChange,
+            label = { Text("Note (optional)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -393,8 +529,10 @@ private fun SendScreen(
 @Composable
 private fun ConfirmScreen(
     paddingValues: PaddingValues,
+    method: RecipientMethod,
     recipient: String,
     amount: String,
+    note: String,
     onEdit: () -> Unit,
     onPayNow: () -> Unit,
 ) {
@@ -408,8 +546,17 @@ private fun ConfirmScreen(
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Confirm payment")
+                Text(
+                    when (method) {
+                        RecipientMethod.UpiId -> "Method: UPI ID"
+                        RecipientMethod.MobileNumber -> "Method: Mobile Number"
+                    }
+                )
                 Text("Recipient: ${recipient.trim()}")
                 Text("Amount: ₹${amount.trim()}")
+                if (note.trim().isNotEmpty()) {
+                    Text("Note: ${note.trim()}")
+                }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

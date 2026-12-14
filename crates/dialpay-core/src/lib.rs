@@ -13,9 +13,40 @@ pub const USSD_ENTRY_CODE: &str = "*99#";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransactionReceipt {
     pub id: Uuid,
+    pub method: String,
     pub recipient: String,
     pub amount_paise: u64,
     pub completed_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SendMoneyMethod {
+    MobileNumber,
+    UpiId,
+}
+
+impl SendMoneyMethod {
+    fn from_menu_choice(choice: u8) -> Result<Self, EngineError> {
+        match choice {
+            1 => Ok(Self::MobileNumber),
+            3 => Ok(Self::UpiId),
+            _ => Err(EngineError::UnsupportedAction),
+        }
+    }
+
+    fn menu_choice(self) -> &'static str {
+        match self {
+            Self::MobileNumber => "1",
+            Self::UpiId => "3",
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::MobileNumber => "mobile",
+            Self::UpiId => "upi",
+        }
+    }
 }
 
 /// High-level state for the send-money USSD flow.
@@ -23,17 +54,24 @@ pub struct TransactionReceipt {
 pub enum FlowState {
     Idle,
     AwaitingMainMenu,
-    AwaitingRecipient,
+    AwaitingSendMoneyMethod,
+    AwaitingRecipient {
+        method: SendMoneyMethod,
+    },
     AwaitingAmount {
+        method: SendMoneyMethod,
         recipient: String,
+    },
+    AwaitingRemark {
+        method: SendMoneyMethod,
+        recipient: String,
+        amount_paise: u64,
     },
     AwaitingPin {
+        method: SendMoneyMethod,
         recipient: String,
         amount_paise: u64,
-    },
-    AwaitingConfirmation {
-        recipient: String,
-        amount_paise: u64,
+        remark: String,
     },
     Completed(TransactionReceipt),
     Failed(String),
@@ -87,10 +125,16 @@ impl UssdEngine {
         match self.state {
             FlowState::Idle => "Tap Send Money to begin",
             FlowState::AwaitingMainMenu => "Select option 1 for Send Money",
-            FlowState::AwaitingRecipient => "Enter VPA or mobile number",
+            FlowState::AwaitingSendMoneyMethod => {
+                "Select method: 1 for mobile number, 3 for UPI ID"
+            }
+            FlowState::AwaitingRecipient { method } => match method {
+                SendMoneyMethod::MobileNumber => "Enter mobile number",
+                SendMoneyMethod::UpiId => "Enter UPI ID",
+            },
             FlowState::AwaitingAmount { .. } => "Enter amount in rupees",
+            FlowState::AwaitingRemark { .. } => "Enter remark or 1 to skip",
             FlowState::AwaitingPin { .. } => "Enter UPI PIN",
-            FlowState::AwaitingConfirmation { .. } => "Confirm with 1 to continue",
             FlowState::Completed(_) => "Transaction complete",
             FlowState::Failed(_) => "Flow ended",
         }
@@ -114,52 +158,71 @@ impl UssdEngine {
                     return Err(EngineError::UnsupportedAction);
                 }
 
-                self.state = FlowState::AwaitingRecipient;
+                self.state = FlowState::AwaitingSendMoneyMethod;
                 Ok("1".to_string())
             }
-            FlowState::AwaitingRecipient => {
-                let recipient = validate_recipient(value)?;
+            FlowState::AwaitingSendMoneyMethod => {
+                let choice = value.parse::<u8>().map_err(|_| {
+                    EngineError::InvalidInput("menu option must be numeric".to_string())
+                })?;
+
+                let method = SendMoneyMethod::from_menu_choice(choice)?;
+                self.state = FlowState::AwaitingRecipient { method };
+                Ok(method.menu_choice().to_string())
+            }
+            FlowState::AwaitingRecipient { method } => {
+                let recipient = match method {
+                    SendMoneyMethod::MobileNumber => validate_mobile_recipient(value)?,
+                    SendMoneyMethod::UpiId => validate_upi_id_recipient(value)?,
+                };
+
                 self.state = FlowState::AwaitingAmount {
+                    method,
                     recipient: recipient.clone(),
                 };
                 Ok(recipient)
             }
-            FlowState::AwaitingAmount { recipient } => {
+            FlowState::AwaitingAmount { method, recipient } => {
                 let amount_paise = parse_amount_to_paise(value)?;
-                self.state = FlowState::AwaitingPin {
+                self.state = FlowState::AwaitingRemark {
+                    method,
                     recipient,
                     amount_paise,
                 };
                 Ok(format_amount_for_ussd(amount_paise))
             }
-            FlowState::AwaitingPin {
+            FlowState::AwaitingRemark {
+                method,
                 recipient,
                 amount_paise,
             } => {
-                validate_pin(value)?;
-                self.state = FlowState::AwaitingConfirmation {
+                let remark = sanitize_remark(value)?;
+                self.state = FlowState::AwaitingPin {
+                    method,
                     recipient,
                     amount_paise,
+                    remark: remark.clone(),
                 };
-                Ok(value.to_string())
+                Ok(remark)
             }
-            FlowState::AwaitingConfirmation {
+            FlowState::AwaitingPin {
+                method,
                 recipient,
                 amount_paise,
+                remark,
             } => {
-                if value != "1" {
-                    self.state = FlowState::Failed("transaction cancelled".to_string());
-                    return Ok(value.to_string());
-                }
+                validate_pin(value)?;
 
                 let receipt = TransactionReceipt {
                     id: Uuid::new_v4(),
+                    method: method.as_str().to_string(),
                     recipient,
                     amount_paise,
                     completed_at: Utc::now(),
                 };
                 self.state = FlowState::Completed(receipt);
-                Ok("1".to_string())
+                let _ = remark;
+                Ok(value.to_string())
             }
             FlowState::Idle | FlowState::Completed(_) | FlowState::Failed(_) => {
                 Err(EngineError::InvalidState)
@@ -171,13 +234,14 @@ impl UssdEngine {
 pub fn validate_recipient(input: &str) -> Result<String, EngineError> {
     let value = input.trim();
     if value.contains('@') {
-        if value.len() < 5 {
-            return Err(EngineError::InvalidInput(
-                "VPA is too short to be valid".to_string(),
-            ));
-        }
-        return Ok(value.to_lowercase());
+        return validate_upi_id_recipient(value);
     }
+
+    validate_mobile_recipient(value)
+}
+
+pub fn validate_mobile_recipient(input: &str) -> Result<String, EngineError> {
+    let value = input.trim();
 
     let is_all_digits = value.chars().all(|c| c.is_ascii_digit());
     let valid_len = (10..=12).contains(&value.len());
@@ -186,7 +250,18 @@ pub fn validate_recipient(input: &str) -> Result<String, EngineError> {
     }
 
     Err(EngineError::InvalidInput(
-        "recipient must be a VPA or 10-12 digit mobile number".to_string(),
+        "recipient must be a 10-12 digit mobile number".to_string(),
+    ))
+}
+
+pub fn validate_upi_id_recipient(input: &str) -> Result<String, EngineError> {
+    let value = input.trim();
+    if value.contains('@') && value.len() >= 5 {
+        return Ok(value.to_lowercase());
+    }
+
+    Err(EngineError::InvalidInput(
+        "recipient must be a valid UPI ID".to_string(),
     ))
 }
 
@@ -266,6 +341,21 @@ pub fn format_amount_for_ussd(amount_paise: u64) -> String {
     }
 }
 
+pub fn sanitize_remark(input: &str) -> Result<String, EngineError> {
+    let value = input.trim();
+    if value.is_empty() {
+        return Ok("1".to_string());
+    }
+
+    if value.len() > 20 {
+        return Err(EngineError::InvalidInput(
+            "remark must be 20 characters or fewer".to_string(),
+        ));
+    }
+
+    Ok(value.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,35 +384,59 @@ mod tests {
         assert_eq!(engine.state(), &FlowState::AwaitingMainMenu);
 
         assert_eq!(engine.submit("1").unwrap(), "1");
-        assert_eq!(engine.state(), &FlowState::AwaitingRecipient);
+        assert_eq!(engine.state(), &FlowState::AwaitingSendMoneyMethod);
+
+        assert_eq!(engine.submit("3").unwrap(), "3");
+        assert_eq!(
+            engine.state(),
+            &FlowState::AwaitingRecipient {
+                method: SendMoneyMethod::UpiId
+            }
+        );
 
         assert_eq!(engine.submit("alice@upi").unwrap(), "alice@upi");
         match engine.state() {
-            FlowState::AwaitingAmount { recipient } => assert_eq!(recipient, "alice@upi"),
+            FlowState::AwaitingAmount { method, recipient } => {
+                assert_eq!(*method, SendMoneyMethod::UpiId);
+                assert_eq!(recipient, "alice@upi")
+            }
             _ => panic!("expected AwaitingAmount"),
         }
 
         assert_eq!(engine.submit("250.75").unwrap(), "250.75");
         match engine.state() {
-            FlowState::AwaitingPin {
+            FlowState::AwaitingRemark {
+                method,
                 recipient,
                 amount_paise,
             } => {
+                assert_eq!(*method, SendMoneyMethod::UpiId);
                 assert_eq!(recipient, "alice@upi");
                 assert_eq!(*amount_paise, 25075);
+            }
+            _ => panic!("expected AwaitingRemark"),
+        }
+
+        assert_eq!(engine.submit("Dinner").unwrap(), "Dinner");
+        match engine.state() {
+            FlowState::AwaitingPin {
+                method,
+                recipient,
+                amount_paise,
+                remark,
+            } => {
+                assert_eq!(*method, SendMoneyMethod::UpiId);
+                assert_eq!(recipient, "alice@upi");
+                assert_eq!(*amount_paise, 25075);
+                assert_eq!(remark, "Dinner");
             }
             _ => panic!("expected AwaitingPin"),
         }
 
         assert_eq!(engine.submit("1234").unwrap(), "1234");
-        assert!(matches!(
-            engine.state(),
-            FlowState::AwaitingConfirmation { .. }
-        ));
-
-        assert_eq!(engine.submit("1").unwrap(), "1");
         match engine.state() {
             FlowState::Completed(receipt) => {
+                assert_eq!(receipt.method, "upi");
                 assert_eq!(receipt.recipient, "alice@upi");
                 assert_eq!(receipt.amount_paise, 25075);
             }

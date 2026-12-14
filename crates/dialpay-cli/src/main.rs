@@ -34,7 +34,7 @@ fn run_demo_with_path(path: PathBuf) -> Result<(), Box<dyn Error>> {
     let ussd_code = engine.start();
     println!("USSD start: {ussd_code}");
 
-    let replies = ["1", "alice@upi", "149.99", "1234", "1"];
+    let replies = ["1", "3", "alice@upi", "149.99", "1", "1234"];
     for reply in replies {
         let next = engine.submit(reply)?;
         println!("Input: {reply} -> Outbound USSD payload: {next}");
@@ -42,6 +42,7 @@ fn run_demo_with_path(path: PathBuf) -> Result<(), Box<dyn Error>> {
     }
 
     if let FlowState::Completed(receipt) = engine.state().clone() {
+        println!("Method: {}", receipt.method);
         let journal = EncryptedJournal::new(path, "dialpay-demo-key");
         journal.append(TransactionRecord::success(
             receipt.recipient,

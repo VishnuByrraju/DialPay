@@ -20,6 +20,8 @@ MVP scaffold complete:
 - CI + release workflows
 - Compose Android app with multi-screen payment flow
 - Gradle wrapper included for reproducible Android builds
+- Native USSD quick actions for balance, mini statement and UPI PIN menu with dialer fallback
+- Payment execution stores local attempt status as pending/manual fallback unless explicitly confirmed
 
 ## Repository layout
 
@@ -89,6 +91,7 @@ See `CONTRIBUTING.md` and `docs/RELEASE.md`.
 For Android packaging details, see `docs/ANDROID_BUILD.md`.
 For branch and PR workflow, see `docs/GIT_FLOW.md`.
 For mandatory real SIM/device verification, see `docs/DEVICE_VALIDATION.md`.
+For USSD technical constraints and strategy, see `docs/USSD_FEASIBILITY.md`.
 
 Latest downloadable build artifacts are mirrored under `artifacts/v0.1.7/`.
 

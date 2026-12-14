@@ -41,6 +41,38 @@ class InputValidationTest {
     }
 
     @Test
+    fun validate_draft_enforces_selected_recipient_method() {
+        assertNull(
+            InputValidation.validateDraft(
+                recipient = "alice@upi",
+                amount = "10",
+                pin = "1234",
+                method = InputValidation.RecipientMethod.UpiId,
+            )
+        )
+        assertNotNull(
+            InputValidation.validateDraft(
+                recipient = "alice@upi",
+                amount = "10",
+                pin = "1234",
+                method = InputValidation.RecipientMethod.MobileNumber,
+            )
+        )
+    }
+
+    @Test
+    fun validate_draft_rejects_long_note() {
+        assertNotNull(
+            InputValidation.validateDraft(
+                recipient = "alice@upi",
+                amount = "10",
+                pin = "1234",
+                note = "123456789012345678901",
+            )
+        )
+    }
+
+    @Test
     fun format_rupees_displays_two_decimals_only_when_needed() {
         assertEquals("10", InputValidation.formatRupees(1000))
         assertEquals("10.50", InputValidation.formatRupees(1050))

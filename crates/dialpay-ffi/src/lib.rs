@@ -206,7 +206,11 @@ mod tests {
         let mut session = RustSession::new();
         assert_eq!(session.start(), "*99#");
         assert_eq!(session.submit("1"), "1");
+        assert_eq!(session.submit("3"), "3");
         assert_eq!(session.submit("alice@upi"), "alice@upi");
+        assert_eq!(session.submit("10"), "10");
+        assert_eq!(session.submit("1"), "1");
+        assert_eq!(session.submit("1234"), "1234");
     }
 
     #[test]
