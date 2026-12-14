@@ -52,16 +52,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.fragment.app.FragmentActivity
-import com.dialpay.shell.analytics.AnalyticsUiState
 import com.dialpay.shell.analytics.AnalyticsViewModel
 import com.dialpay.shell.analytics.LocalAnalyticsRepository
-import com.dialpay.shell.bills.BillPlanner
-import com.dialpay.shell.bills.BillSection
-import com.dialpay.shell.bills.BillItem
 import com.dialpay.shell.bills.BillReminderScheduler
 import com.dialpay.shell.bills.BillRepository
 import com.dialpay.shell.bills.BillStore
-import com.dialpay.shell.bills.BillUiState
 import com.dialpay.shell.bills.BillViewModel
 import com.dialpay.shell.bills.LocalBillRepository
 import com.dialpay.shell.history.HistoryDetailViewModel
@@ -83,6 +78,10 @@ import com.dialpay.shell.send.LocalSendDraftRepository
 import com.dialpay.shell.send.SendDraftViewModel
 import com.dialpay.shell.settings.LocalSettingsRepository
 import com.dialpay.shell.settings.SettingsViewModel
+import com.dialpay.shell.screens.AnalyticsScreen
+import com.dialpay.shell.screens.BillsScreen
+import com.dialpay.shell.screens.HomeScreen
+import com.dialpay.shell.screens.RecipientsScreen
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -708,6 +707,7 @@ private fun DialPayApp(
                 paddingValues = paddingValues,
                 state = billUiState,
                 sections = billViewModel.sections(),
+                monthSections = billViewModel.monthSections(),
                 onTitleChange = { billViewModel.setTitleInput(it) },
                 onAmountChange = { billViewModel.setAmountInput(it) },
                 onDueDaysChange = { billViewModel.setDueInDaysInput(it) },
@@ -887,88 +887,6 @@ private fun DialPayApp(
 }
 
 @Composable
-private fun HomeScreen(
-    paddingValues: PaddingValues,
-    ussdAvailable: Boolean,
-    callPermissionGranted: Boolean,
-    selectedSimLabel: String,
-    recentRecipients: List<SavedRecipient>,
-    onSendMoney: () -> Unit,
-    onScanQr: () -> Unit,
-    onRecipients: () -> Unit,
-    onBills: () -> Unit,
-    onAnalytics: () -> Unit,
-    onHistory: () -> Unit,
-    onSettings: () -> Unit,
-    onQuickRecipient: (SavedRecipient) -> Unit,
-    onCheckBalance: () -> Unit,
-    onMiniStatement: () -> Unit,
-    onUpiPinMenu: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(paddingValues)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Offline UPI")
-                Text("Cellular network required. Mobile data not required.")
-                Text("USSD availability: ${if (ussdAvailable) "Available" else "Unavailable"}")
-                Text("Call permission: ${if (callPermissionGranted) "Granted" else "Required"}")
-                Text("Active SIM routing: $selectedSimLabel")
-            }
-        }
-
-        if (recentRecipients.isNotEmpty()) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Recent recipients")
-                    recentRecipients.forEach { item ->
-                        TextButton(onClick = { onQuickRecipient(item) }) {
-                            Text(if (item.nickname.isNotBlank()) item.nickname else item.value)
-                        }
-                    }
-                }
-            }
-        }
-
-        Button(onClick = onSendMoney, modifier = Modifier.fillMaxWidth()) {
-            Text("Send Money")
-        }
-        Button(onClick = onScanQr, modifier = Modifier.fillMaxWidth()) {
-            Text("Scan UPI QR")
-        }
-        Button(onClick = onRecipients, modifier = Modifier.fillMaxWidth()) {
-            Text("Recipients")
-        }
-        Button(onClick = onBills, modifier = Modifier.fillMaxWidth()) {
-            Text("Bills")
-        }
-        Button(onClick = onAnalytics, modifier = Modifier.fillMaxWidth()) {
-            Text("Insights")
-        }
-        Button(onClick = onCheckBalance, modifier = Modifier.fillMaxWidth()) {
-            Text("Check Balance")
-        }
-        Button(onClick = onMiniStatement, modifier = Modifier.fillMaxWidth()) {
-            Text("Mini Statement")
-        }
-        Button(onClick = onUpiPinMenu, modifier = Modifier.fillMaxWidth()) {
-            Text("UPI PIN Menu")
-        }
-        Button(onClick = onHistory, modifier = Modifier.fillMaxWidth()) {
-            Text("Transaction History")
-        }
-        TextButton(onClick = onSettings, modifier = Modifier.fillMaxWidth()) {
-            Text("Settings")
-        }
-    }
-}
-
-@Composable
 private fun AppLockScreen(
     onUnlock: () -> Unit,
     onDisableLock: () -> Unit,
@@ -1052,310 +970,6 @@ private fun QrScanScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TextButton(onClick = onBack) { Text("Back") }
             Button(onClick = onApply) { Text("Use scanned QR") }
-        }
-    }
-}
-
-@Composable
-private fun RecipientsScreen(
-    paddingValues: PaddingValues,
-    recipients: List<SavedRecipient>,
-    activeReminders: List<com.dialpay.shell.reminders.PaymentReminder>,
-    nicknameInput: String,
-    reminderNoteInput: String,
-    recipientInput: String,
-    onNicknameChange: (String) -> Unit,
-    onReminderNoteChange: (String) -> Unit,
-    onRecipientInputChange: (String) -> Unit,
-    onSaveCurrent: () -> Unit,
-    onUseRecipient: (SavedRecipient) -> Unit,
-    onToggleFavorite: (SavedRecipient) -> Unit,
-    onDelete: (SavedRecipient) -> Unit,
-    onScheduleReminder: (SavedRecipient, Int, Int) -> Unit,
-    onCancelReminder: (SavedRecipient) -> Unit,
-    onBack: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(paddingValues)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("Saved Recipients")
-
-        OutlinedTextField(
-            value = recipientInput,
-            onValueChange = onRecipientInputChange,
-            label = { Text("Recipient value") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-        )
-        OutlinedTextField(
-            value = nicknameInput,
-            onValueChange = onNicknameChange,
-            label = { Text("Nickname (optional)") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-        )
-        OutlinedTextField(
-            value = reminderNoteInput,
-            onValueChange = onReminderNoteChange,
-            label = { Text("Reminder note (optional)") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-        )
-        Button(onClick = onSaveCurrent, modifier = Modifier.fillMaxWidth()) {
-            Text("Save Recipient")
-        }
-
-        if (activeReminders.isNotEmpty()) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text("Active reminders")
-                    activeReminders.forEach { reminder ->
-                        Text(
-                            "${reminder.recipientLabel}: ${formatTimestamp(reminder.triggerAtMs)} · ${ReminderPlanner.formatRepeatLabel(reminder.repeatIntervalDays)}"
-                        )
-                    }
-                }
-            }
-        }
-
-        if (recipients.isEmpty()) {
-            Text("No recipients saved yet")
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(recipients) { item ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(if (item.nickname.isNotBlank()) item.nickname else item.value)
-                            if (item.nickname.isNotBlank()) {
-                                Text(item.value)
-                            }
-                            Text("Favorite: ${if (item.favorite) "Yes" else "No"}")
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { onUseRecipient(item) }) { Text("Use") }
-                                TextButton(onClick = { onToggleFavorite(item) }) { Text("Favorite") }
-                                TextButton(onClick = { onScheduleReminder(item, 1, 0) }) { Text("Remind 1d") }
-                                TextButton(onClick = { onScheduleReminder(item, 3, 0) }) { Text("Remind 3d") }
-                                TextButton(onClick = { onScheduleReminder(item, 7, 0) }) { Text("Remind 7d") }
-                                TextButton(onClick = { onScheduleReminder(item, 1, 7) }) { Text("Weekly") }
-                                TextButton(onClick = { onScheduleReminder(item, 1, 30) }) { Text("Monthly") }
-                                TextButton(onClick = { onCancelReminder(item) }) { Text("Cancel reminder") }
-                                TextButton(onClick = { onDelete(item) }) { Text("Delete") }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        TextButton(onClick = onBack) { Text("Back") }
-    }
-}
-
-@Composable
-private fun BillsScreen(
-    paddingValues: PaddingValues,
-    state: BillUiState,
-    sections: List<BillSection>,
-    onTitleChange: (String) -> Unit,
-    onAmountChange: (String) -> Unit,
-    onDueDaysChange: (String) -> Unit,
-    onPayeeHintChange: (String) -> Unit,
-    onNoteChange: (String) -> Unit,
-    onRepeatChange: (Int) -> Unit,
-    onLeadDaysChange: (Int) -> Unit,
-    onSubmit: () -> Unit,
-    onStartEdit: (BillItem) -> Unit,
-    onCancelEdit: () -> Unit,
-    onMarkPaid: (BillItem) -> Unit,
-    onSnooze: (BillItem) -> Unit,
-    onDelete: (BillItem) -> Unit,
-    onPayNow: (BillItem) -> Unit,
-    onBack: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(paddingValues)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("Bill Tracker")
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = state.titleInput,
-                    onValueChange = onTitleChange,
-                    label = { Text("Bill title") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = state.amountInput,
-                    onValueChange = onAmountChange,
-                    label = { Text("Amount (₹)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = state.dueInDaysInput,
-                    onValueChange = onDueDaysChange,
-                    label = { Text("Due in days") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = state.payeeHintInput,
-                    onValueChange = onPayeeHintChange,
-                    label = { Text("Payee hint (optional)") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = state.noteInput,
-                    onValueChange = onNoteChange,
-                    label = { Text("Note (optional)") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-
-                Text("Recurrence: ${BillPlanner.recurrenceLabel(state.repeatIntervalDays)}")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { onRepeatChange(0) }) { Text("One-time") }
-                    TextButton(onClick = { onRepeatChange(7) }) { Text("Weekly") }
-                    TextButton(onClick = { onRepeatChange(30) }) { Text("Monthly") }
-                }
-
-                Text("Reminder lead: ${state.reminderLeadDays} day(s)")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { onLeadDaysChange(0) }) { Text("Same day") }
-                    TextButton(onClick = { onLeadDaysChange(1) }) { Text("1 day before") }
-                    TextButton(onClick = { onLeadDaysChange(2) }) { Text("2 days before") }
-                }
-
-                Button(onClick = onSubmit, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (state.editingBillId == null) "Add bill" else "Update bill")
-                }
-                if (state.editingBillId != null) {
-                    TextButton(onClick = onCancelEdit, modifier = Modifier.fillMaxWidth()) {
-                        Text("Cancel edit")
-                    }
-                }
-            }
-        }
-
-        if (sections.isEmpty()) {
-            Text("No active bills")
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                sections.forEach { section ->
-                    item {
-                        Text(section.title)
-                    }
-                    items(section.items) { bill ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(bill.title)
-                                Text("Amount: ₹${InputValidation.formatRupees(bill.amountPaise)}")
-                                Text("Due: ${formatTimestamp(bill.dueAtMs)}")
-                                Text("Recurrence: ${BillPlanner.recurrenceLabel(bill.repeatIntervalDays)}")
-                                if (bill.payeeHint.isNotBlank()) {
-                                    Text("Payee: ${bill.payeeHint}")
-                                }
-                                if (bill.note.isNotBlank()) {
-                                    Text("Note: ${bill.note}")
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick = { onMarkPaid(bill) }) { Text("Mark paid") }
-                                    TextButton(onClick = { onSnooze(bill) }) { Text("Snooze 1d") }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    TextButton(onClick = { onPayNow(bill) }) { Text("Pay now") }
-                                    TextButton(onClick = { onStartEdit(bill) }) { Text("Edit") }
-                                    TextButton(onClick = { onDelete(bill) }) { Text("Delete") }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        TextButton(onClick = onBack) { Text("Back") }
-    }
-}
-
-@Composable
-private fun AnalyticsScreen(
-    paddingValues: PaddingValues,
-    state: AnalyticsUiState,
-    onRefresh: () -> Unit,
-    onBack: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(paddingValues)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("Insights")
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Transactions: ${state.totalTransactions}")
-                Text("Confirmed volume: ₹${InputValidation.formatRupees(state.confirmedVolumePaise)}")
-                Text("Confirmed: ${state.stateCounts[TransactionState.Confirmed] ?: 0}")
-                Text("Pending: ${state.stateCounts[TransactionState.Pending] ?: 0}")
-                Text("Failed: ${state.stateCounts[TransactionState.Failed] ?: 0}")
-                Text("Unknown: ${state.stateCounts[TransactionState.Unknown] ?: 0}")
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Bills")
-                Text("Active: ${state.activeBills}")
-                Text("Overdue: ${state.overdueBills}")
-                Text("Due this week: ${state.dueThisWeekBills}")
-                Text("Due this week amount: ₹${InputValidation.formatRupees(state.dueThisWeekAmountPaise)}")
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Recent monthly spend")
-                if (state.monthlySpend.isEmpty()) {
-                    Text("No data yet")
-                } else {
-                    state.monthlySpend.forEach { row ->
-                        Text("${row.monthLabel}: ₹${InputValidation.formatRupees(row.totalPaise)}")
-                    }
-                }
-            }
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onRefresh) { Text("Refresh") }
-            TextButton(onClick = onBack) { Text("Back") }
         }
     }
 }

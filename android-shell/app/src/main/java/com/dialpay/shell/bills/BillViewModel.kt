@@ -6,10 +6,19 @@ import com.dialpay.shell.InputValidation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class BillSection(
     val title: String,
     val items: List<BillItem>,
+)
+
+data class BillMonthSection(
+    val monthLabel: String,
+    val items: List<BillItem>,
+    val totalPaise: Long,
 )
 
 data class BillUiState(
@@ -186,6 +195,28 @@ class BillViewModel(
             val items = grouped[label].orEmpty()
             if (items.isEmpty()) null else BillSection(label, items)
         }
+    }
+
+    fun monthSections(): List<BillMonthSection> {
+        val bills = _uiState.value.bills.sortedBy { it.dueAtMs }
+        if (bills.isEmpty()) return emptyList()
+        val grouped = linkedMapOf<String, MutableList<BillItem>>()
+        bills.forEach { bill ->
+            val label = monthLabel(bill.dueAtMs)
+            grouped.getOrPut(label) { mutableListOf() }.add(bill)
+        }
+        return grouped.map { (label, items) ->
+            BillMonthSection(
+                monthLabel = label,
+                items = items,
+                totalPaise = items.sumOf { it.amountPaise },
+            )
+        }
+    }
+
+    private fun monthLabel(ts: Long): String {
+        val formatter = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
+        return formatter.format(Date(ts))
     }
 
     class Factory(

@@ -56,9 +56,54 @@ class BillViewModelTest {
         assertEquals("Electricity updated", vm.uiState.value.bills.first().title)
     }
 
+    @Test
+    fun monthSections_groups_by_due_month_and_totals() {
+        val repo = FakeBillRepository()
+        repo.seed(
+            BillItem(
+                id = 1,
+                title = "Rent",
+                amountPaise = 100_000,
+                dueAtMs = 1_000L,
+                repeatIntervalDays = 30,
+                reminderLeadDays = 1,
+                note = "",
+                payeeHint = "",
+                active = true,
+                createdAtMs = 1L,
+                lastPaidAtMs = 0L,
+            ),
+            BillItem(
+                id = 2,
+                title = "Power",
+                amountPaise = 30_000,
+                dueAtMs = 2_000L,
+                repeatIntervalDays = 0,
+                reminderLeadDays = 1,
+                note = "",
+                payeeHint = "",
+                active = true,
+                createdAtMs = 1L,
+                lastPaidAtMs = 0L,
+            ),
+        )
+
+        val vm = BillViewModel(repo)
+        val months = vm.monthSections()
+
+        assertTrue(months.isNotEmpty())
+        assertEquals(130_000L, months.sumOf { it.totalPaise })
+    }
+
     private class FakeBillRepository : BillRepository {
         private val bills = mutableListOf<BillItem>()
         private var nextId = 1L
+
+        fun seed(vararg items: BillItem) {
+            bills.clear()
+            bills.addAll(items)
+            nextId = (items.maxOfOrNull { it.id } ?: 0L) + 1L
+        }
 
         override fun listActive(): List<BillItem> = bills.filter { it.active }.toList()
 

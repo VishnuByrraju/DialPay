@@ -42,6 +42,8 @@ MVP scaffold complete:
 - Navigation state extraction into a dedicated `NavigationViewModel`
 - Bill edit lifecycle (update existing local bill rules/details without cloud sync)
 - Local insights dashboard for transaction/bill analytics (state mix, monthly spend, due-week exposure)
+- Bill tracker calendar-style month grouping (toggle between urgency buckets and month sections)
+- Feature screen modularization into dedicated Compose files (`screens/HomeScreen`, `screens/RecipientsScreen`, `screens/BillsScreen`, `screens/AnalyticsScreen`)
 
 ## Repository layout
 
