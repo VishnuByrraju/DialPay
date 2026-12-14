@@ -60,6 +60,7 @@ pwsh ./scripts/package-all.ps1
 ```
 
 `package-all.ps1` also builds Rust Android `.so` files and verifies they are present inside the generated APK and AAB.
+The resulting JNI libraries are versioned in `android-shell/app/src/main/jniLibs/` for deterministic CI packaging.
 
 ## Android integration
 
