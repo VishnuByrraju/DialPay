@@ -26,8 +26,10 @@ class ReminderScheduler(
         val intent = Intent(context, ReminderReceiver::class.java).apply {
             action = ACTION_REMINDER
             putExtra(EXTRA_REMINDER_ID, reminder.id)
+            putExtra(EXTRA_RECIPIENT_VALUE, reminder.recipientValue)
             putExtra(EXTRA_RECIPIENT_LABEL, reminder.recipientLabel)
             putExtra(EXTRA_NOTE, reminder.note)
+            putExtra(EXTRA_REPEAT_DAYS, reminder.repeatIntervalDays)
         }
         return PendingIntent.getBroadcast(
             context,
@@ -53,8 +55,10 @@ class ReminderScheduler(
     companion object {
         const val ACTION_REMINDER = "com.dialpay.shell.ACTION_PAYMENT_REMINDER"
         const val EXTRA_REMINDER_ID = "extra_reminder_id"
+        const val EXTRA_RECIPIENT_VALUE = "extra_recipient_value"
         const val EXTRA_RECIPIENT_LABEL = "extra_recipient_label"
         const val EXTRA_NOTE = "extra_note"
+        const val EXTRA_REPEAT_DAYS = "extra_repeat_days"
     }
 }
 

@@ -24,9 +24,10 @@ class RecipientViewModelTest {
         val target = repo.recipients.first()
 
         vm.setReminderNoteInput("Pay electricity")
-        val message = vm.scheduleReminder(target, 3)
+        val message = vm.scheduleReminder(target, 3, repeatDays = 7)
 
         assertTrue(message.contains("Reminder set"))
+        assertTrue(message.contains("Repeats"))
         assertEquals(1, vm.uiState.value.activeReminders.size)
     }
 
@@ -35,7 +36,7 @@ class RecipientViewModelTest {
         val repo = FakeRecipientRepository()
         val vm = RecipientViewModel(repo)
         val target = repo.recipients.first()
-        vm.scheduleReminder(target, 1)
+        vm.scheduleReminder(target, 1, repeatDays = 0)
 
         val message = vm.cancelReminder(target)
 
@@ -88,7 +89,12 @@ class RecipientViewModelTest {
 
         override fun listReminders(): List<PaymentReminder> = reminders.toList()
 
-        override fun scheduleReminder(recipient: SavedRecipient, days: Int, note: String): PaymentReminder {
+        override fun scheduleReminder(
+            recipient: SavedRecipient,
+            days: Int,
+            note: String,
+            repeatDays: Int,
+        ): PaymentReminder {
             reminders.removeAll { it.recipientValue.equals(recipient.value, ignoreCase = true) }
             val reminder = PaymentReminder(
                 id = nextReminderId++,
@@ -96,6 +102,7 @@ class RecipientViewModelTest {
                 recipientLabel = if (recipient.nickname.isNotBlank()) recipient.nickname else recipient.value,
                 note = note,
                 triggerAtMs = 10_000L,
+                repeatIntervalDays = repeatDays,
                 createdAtMs = 1_000L,
                 active = true,
             )

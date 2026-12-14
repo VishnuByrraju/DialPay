@@ -68,14 +68,15 @@ class RecipientViewModel(
         refresh()
     }
 
-    fun scheduleReminder(recipient: SavedRecipient, days: Int): String {
+    fun scheduleReminder(recipient: SavedRecipient, days: Int, repeatDays: Int = 0): String {
         val reminder = repository.scheduleReminder(
             recipient = recipient,
             days = days,
             note = _uiState.value.reminderNoteInput,
+            repeatDays = repeatDays,
         )
         refresh()
-        return "Reminder set for ${ReminderPlanner.formatDaysLabel(days)} (${formatDue(reminder.triggerAtMs)})"
+        return "Reminder set for ${ReminderPlanner.formatDaysLabel(days)} (${formatDue(reminder.triggerAtMs)}), ${ReminderPlanner.formatRepeatLabel(reminder.repeatIntervalDays)}"
     }
 
     fun cancelReminder(recipient: SavedRecipient): String {

@@ -56,6 +56,7 @@ data class ScheduledReminderEntity(
     val recipientLabel: String,
     val note: String,
     val triggerAtMs: Long,
+    val repeatIntervalDays: Int,
     val createdAtMs: Long,
     val active: Boolean,
 )
@@ -154,7 +155,7 @@ interface ReminderDao {
         HistoryAuditEventEntity::class,
         ScheduledReminderEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class DialPayDatabase : RoomDatabase() {
@@ -173,7 +174,7 @@ abstract class DialPayDatabase : RoomDatabase() {
                     context.applicationContext,
                     DialPayDatabase::class.java,
                     "dialpay_local.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build().also { INSTANCE = it }
             }
         }
@@ -218,6 +219,15 @@ abstract class DialPayDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_scheduled_reminders_recipientValue " +
                         "ON scheduled_reminders(recipientValue)"
+                )
+            }
+        }
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE scheduled_reminders " +
+                        "ADD COLUMN repeatIntervalDays INTEGER NOT NULL DEFAULT 0"
                 )
             }
         }

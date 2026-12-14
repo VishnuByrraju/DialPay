@@ -56,14 +56,20 @@ import com.dialpay.shell.history.HistoryDetailViewModel
 import com.dialpay.shell.history.HistoryViewModel
 import com.dialpay.shell.history.LocalHistoryRepository
 import com.dialpay.shell.payment.BridgeUssdSessionRepository
-import com.dialpay.shell.payment.PaymentDraft
 import com.dialpay.shell.payment.PaymentFlowRunner
 import com.dialpay.shell.payment.PaymentViewModel
 import com.dialpay.shell.payment.RecipientMethod
+import com.dialpay.shell.permissions.PendingCallAction
+import com.dialpay.shell.permissions.PermissionViewModel
 import com.dialpay.shell.recipients.LocalRecipientRepository
 import com.dialpay.shell.recipients.RecipientViewModel
+import com.dialpay.shell.reminders.ReminderPlanner
 import com.dialpay.shell.reminders.ReminderScheduler
 import com.dialpay.shell.reminders.ReminderStore
+import com.dialpay.shell.send.LocalSendDraftRepository
+import com.dialpay.shell.send.SendDraftViewModel
+import com.dialpay.shell.settings.LocalSettingsRepository
+import com.dialpay.shell.settings.SettingsViewModel
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -180,22 +186,23 @@ private fun DialPayApp(
     val scope = rememberCoroutineScope()
 
     var screenName by rememberSaveable { mutableStateOf(DialPayScreen.Home.name) }
-    var recipient by rememberSaveable { mutableStateOf("") }
-    var amount by rememberSaveable { mutableStateOf("") }
-    var note by rememberSaveable { mutableStateOf("") }
-    var qrPayload by rememberSaveable { mutableStateOf("") }
-    var pin by rememberSaveable { mutableStateOf("") }
-    var methodName by rememberSaveable { mutableStateOf(settingsStore.loadDefaultMethod()) }
     var statusMessage by rememberSaveable { mutableStateOf("Ready") }
-    var pendingExecution by rememberSaveable { mutableStateOf(false) }
-    var pendingQuickCode by rememberSaveable { mutableStateOf("") }
-    var pendingQuickTitle by rememberSaveable { mutableStateOf("") }
-    var pendingReminderRecipient by rememberSaveable { mutableStateOf("") }
-    var pendingReminderDays by rememberSaveable { mutableStateOf(0) }
-    var preferredSubscriptionId by rememberSaveable {
-        mutableStateOf(settingsStore.loadPreferredSubscriptionId())
-    }
-    var appLockEnabled by rememberSaveable { mutableStateOf(settingsStore.isAppLockEnabled()) }
+
+    val settingsRepository = remember { LocalSettingsRepository(settingsStore) }
+    val sendDraftRepository = remember { LocalSendDraftRepository(settingsStore) }
+    val settingsViewModel: SettingsViewModel = viewModel(
+        factory = SettingsViewModel.Factory(settingsRepository)
+    )
+    val sendDraftViewModel: SendDraftViewModel = viewModel(
+        factory = SendDraftViewModel.Factory(sendDraftRepository)
+    )
+    val permissionViewModel: PermissionViewModel = viewModel()
+
+    val settingsUiState by settingsViewModel.uiState.collectAsState()
+    val sendDraftUiState by sendDraftViewModel.uiState.collectAsState()
+    val appLockEnabled = settingsUiState.appLockEnabled
+    val preferredSubscriptionId = settingsUiState.preferredSubscriptionId
+
     val appLockCoordinator = remember(appLockEnabled) { AppLockCoordinator(appLockEnabled) }
     var lockNonce by rememberSaveable { mutableStateOf(if (appLockCoordinator.isLocked) 1 else 0) }
 
@@ -283,20 +290,12 @@ private fun DialPayApp(
     }
 
     suspend fun executePaymentFlow() {
-        val method = runCatching { RecipientMethod.valueOf(methodName) }
-            .getOrElse { RecipientMethod.UpiId }
-
         val runResult = paymentViewModel.runSendMoney(
-            PaymentDraft(
-                method = method,
-                recipient = recipient,
-                amount = amount,
-                note = note,
-                pin = pin,
+            sendDraftViewModel.buildPaymentDraft(
                 subscriptionId = resolveSubscriptionForRequest(
                     preferredSubscriptionId,
                     simSubscriptions,
-                ),
+                )
             )
         )
 
@@ -306,8 +305,8 @@ private fun DialPayApp(
 
         val insertedHistoryId = historyRepository.add(
             HistoryEntry(
-                recipient = recipient.trim(),
-                amountPaise = InputValidation.amountToPaise(amount) ?: 0L,
+                recipient = sendDraftUiState.recipient.trim(),
+                amountPaise = InputValidation.amountToPaise(sendDraftUiState.amount) ?: 0L,
                 completedAtMs = System.currentTimeMillis(),
                 state = runResult.historyState,
                 statusText = runResult.historyStatus,
@@ -322,12 +321,12 @@ private fun DialPayApp(
                 message = "Created with state ${runResult.historyState.name}: ${runResult.historyStatus}",
             )
         }
-        recipientRepository.touch(recipient.trim())
+        recipientRepository.touch(sendDraftUiState.recipient.trim())
         refreshHistory()
         refreshRecipients()
 
         if (runResult.success) {
-            pin = ""
+            sendDraftViewModel.clearPin()
         }
 
         screenName = DialPayScreen.Result.name
@@ -366,26 +365,28 @@ private fun DialPayApp(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted && pendingExecution) {
-            pendingExecution = false
-            screenName = DialPayScreen.Processing.name
-            scope.launch { executePaymentFlow() }
-        } else if (granted && pendingQuickCode.isNotEmpty()) {
-            val quickTitle = pendingQuickTitle
-            val quickCode = pendingQuickCode
-            pendingQuickTitle = ""
-            pendingQuickCode = ""
-            screenName = DialPayScreen.Processing.name
-            scope.launch {
-                executeQuickUssd(
-                    title = quickTitle,
-                    requestCode = quickCode,
-                )
+        if (granted) {
+            when (val action = permissionViewModel.consumePendingCallAction()) {
+                is PendingCallAction.SendMoney -> {
+                    screenName = DialPayScreen.Processing.name
+                    scope.launch { executePaymentFlow() }
+                }
+
+                is PendingCallAction.QuickUssd -> {
+                    screenName = DialPayScreen.Processing.name
+                    scope.launch {
+                        executeQuickUssd(
+                            title = action.title,
+                            requestCode = action.code,
+                        )
+                    }
+                }
+
+                null -> {
+                }
             }
-        } else if (!granted) {
-            pendingExecution = false
-            pendingQuickTitle = ""
-            pendingQuickCode = ""
+        } else {
+            permissionViewModel.consumePendingCallAction()
             statusMessage = "CALL_PHONE permission is required for USSD mode"
             screenName = DialPayScreen.Result.name
         }
@@ -414,30 +415,40 @@ private fun DialPayApp(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted && pendingReminderRecipient.isNotBlank() && pendingReminderDays > 0) {
+        val pendingReminder = permissionViewModel.consumePendingReminderAction()
+        if (granted && pendingReminder != null) {
             val recipientToSchedule = recipientUiState.recipients.firstOrNull {
-                it.value.equals(pendingReminderRecipient, ignoreCase = true)
+                it.value.equals(pendingReminder.recipientValue, ignoreCase = true)
             }
             if (recipientToSchedule != null) {
-                statusMessage = recipientViewModel.scheduleReminder(recipientToSchedule, pendingReminderDays)
+                statusMessage = recipientViewModel.scheduleReminder(
+                    recipient = recipientToSchedule,
+                    days = pendingReminder.days,
+                    repeatDays = pendingReminder.repeatDays,
+                )
                 screenName = DialPayScreen.Result.name
             }
-        } else if (!granted && pendingReminderRecipient.isNotBlank()) {
+        } else if (!granted && pendingReminder != null) {
             statusMessage = "Notification permission denied. Reminder was not scheduled"
             screenName = DialPayScreen.Result.name
         }
-        pendingReminderRecipient = ""
-        pendingReminderDays = 0
     }
 
-    fun scheduleRecipientReminder(recipientItem: SavedRecipient, days: Int) {
+    fun scheduleRecipientReminder(recipientItem: SavedRecipient, days: Int, repeatDays: Int) {
         if (!hasNotificationPermission(context)) {
-            pendingReminderRecipient = recipientItem.value
-            pendingReminderDays = days
+            permissionViewModel.setPendingReminder(
+                recipientValue = recipientItem.value,
+                days = days,
+                repeatDays = repeatDays,
+            )
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             return
         }
-        statusMessage = recipientViewModel.scheduleReminder(recipientItem, days)
+        statusMessage = recipientViewModel.scheduleReminder(
+            recipient = recipientItem,
+            days = days,
+            repeatDays = repeatDays,
+        )
         screenName = DialPayScreen.Result.name
     }
 
@@ -454,8 +465,7 @@ private fun DialPayApp(
         }
 
         if (!hasCallPermission(context)) {
-            pendingQuickTitle = title
-            pendingQuickCode = requestCode
+            permissionViewModel.setPendingQuickUssd(title, requestCode)
             permissionLauncher.launch(Manifest.permission.CALL_PHONE)
             return
         }
@@ -470,20 +480,7 @@ private fun DialPayApp(
     }
 
     fun startSendMoney() {
-        val method = runCatching { RecipientMethod.valueOf(methodName) }
-            .getOrElse { RecipientMethod.UpiId }
-        val validationMethod = when (method) {
-            RecipientMethod.MobileNumber -> InputValidation.RecipientMethod.MobileNumber
-            RecipientMethod.UpiId -> InputValidation.RecipientMethod.UpiId
-        }
-
-        val inputError = InputValidation.validateDraft(
-            recipient = recipient,
-            amount = amount,
-            pin = pin,
-            method = validationMethod,
-            note = note,
-        )
+        val inputError = sendDraftViewModel.validateDraft()
         if (inputError != null) {
             statusMessage = inputError
             screenName = DialPayScreen.Result.name
@@ -497,7 +494,7 @@ private fun DialPayApp(
         }
 
         if (!hasCallPermission(context)) {
-            pendingExecution = true
+            permissionViewModel.setPendingSendMoney()
             permissionLauncher.launch(Manifest.permission.CALL_PHONE)
             return
         }
@@ -507,22 +504,9 @@ private fun DialPayApp(
     }
 
     fun applyQrPayload() {
-        val parsed = UpiQrParser.parse(qrPayload)
+        val parsed = sendDraftViewModel.applyQrPayload()
         parsed.onSuccess {
-            methodName = RecipientMethod.UpiId.name
-            settingsStore.saveDefaultMethod(methodName)
-            recipient = it.payeeAddress
-            if (it.amount.isNotEmpty()) {
-                amount = it.amount
-            }
-            if (it.note.isNotEmpty()) {
-                note = it.note
-            }
-            statusMessage = if (it.payeeName.isNotEmpty()) {
-                "QR parsed for ${it.payeeName}"
-            } else {
-                "QR parsed"
-            }
+            statusMessage = it
             screenName = DialPayScreen.Confirm.name
         }.onFailure {
             statusMessage = it.message ?: "Invalid QR payload"
@@ -533,6 +517,7 @@ private fun DialPayApp(
     fun clearLocalData() {
         historyRepository.clear()
         recipientViewModel.clearAll()
+        permissionViewModel.clearAll()
         secureSnapshotStore.clear()
         refreshHistory()
         refreshRecipients()
@@ -551,15 +536,7 @@ private fun DialPayApp(
     }
 
     fun retryFromHistory(entry: HistoryEntry) {
-        recipient = entry.recipient
-        amount = InputValidation.formatRupees(entry.amountPaise)
-        note = ""
-        methodName = if (InputValidation.isVpa(entry.recipient)) {
-            RecipientMethod.UpiId.name
-        } else {
-            RecipientMethod.MobileNumber.name
-        }
-        settingsStore.saveDefaultMethod(methodName)
+        sendDraftViewModel.prefillFromHistory(entry)
         screenName = DialPayScreen.Send.name
     }
 
@@ -571,8 +548,7 @@ private fun DialPayApp(
         AppLockScreen(
             onUnlock = { unlockApp() },
             onDisableLock = {
-                appLockEnabled = false
-                settingsStore.saveAppLockEnabled(false)
+                settingsViewModel.setAppLockEnabled(false)
                 appLockCoordinator.setEnabled(false)
                 lockNonce += 1
             }
@@ -610,13 +586,7 @@ private fun DialPayApp(
                 onHistory = { screenName = DialPayScreen.History.name },
                 onSettings = { screenName = DialPayScreen.Settings.name },
                 onQuickRecipient = {
-                    recipient = it.value
-                    methodName = if (InputValidation.isVpa(it.value)) {
-                        RecipientMethod.UpiId.name
-                    } else {
-                        RecipientMethod.MobileNumber.name
-                    }
-                    settingsStore.saveDefaultMethod(methodName)
+                    sendDraftViewModel.prefillRecipient(it.value)
                     screenName = DialPayScreen.Send.name
                 },
                 onCheckBalance = {
@@ -642,9 +612,9 @@ private fun DialPayApp(
             DialPayScreen.Qr -> QrScanScreen(
                 paddingValues = paddingValues,
                 cameraPermissionGranted = hasCameraPermission(context),
-                payload = qrPayload,
-                onScanned = { qrPayload = it },
-                onPayloadChange = { qrPayload = it },
+                payload = sendDraftUiState.qrPayload,
+                onScanned = { sendDraftViewModel.setQrPayload(it) },
+                onPayloadChange = { sendDraftViewModel.setQrPayload(it) },
                 onRequestCameraPermission = {
                     cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                 },
@@ -658,25 +628,19 @@ private fun DialPayApp(
                 activeReminders = recipientUiState.activeReminders,
                 nicknameInput = recipientUiState.nicknameInput,
                 reminderNoteInput = recipientUiState.reminderNoteInput,
-                recipientInput = recipient,
+                recipientInput = sendDraftUiState.recipient,
                 onNicknameChange = { recipientViewModel.setNicknameInput(it) },
                 onReminderNoteChange = { recipientViewModel.setReminderNoteInput(it) },
-                onRecipientInputChange = { recipient = it },
+                onRecipientInputChange = { sendDraftViewModel.setRecipient(it) },
                 onSaveCurrent = {
-                    statusMessage = recipientViewModel.saveCurrentRecipient(recipient)
+                    statusMessage = recipientViewModel.saveCurrentRecipient(sendDraftUiState.recipient)
                     if (statusMessage == "Recipient saved") {
                         screenName = DialPayScreen.Result.name
                     }
                 },
                 onUseRecipient = {
                     recipientViewModel.useRecipient(it)
-                    recipient = it.value
-                    methodName = if (InputValidation.isVpa(it.value)) {
-                        RecipientMethod.UpiId.name
-                    } else {
-                        RecipientMethod.MobileNumber.name
-                    }
-                    settingsStore.saveDefaultMethod(methodName)
+                    sendDraftViewModel.prefillRecipient(it.value)
                     screenName = DialPayScreen.Send.name
                 },
                 onToggleFavorite = {
@@ -685,8 +649,8 @@ private fun DialPayApp(
                 onDelete = {
                     recipientViewModel.delete(it)
                 },
-                onScheduleReminder = { recipientItem, days ->
-                    scheduleRecipientReminder(recipientItem, days)
+                onScheduleReminder = { recipientItem, days, repeatDays ->
+                    scheduleRecipientReminder(recipientItem, days, repeatDays)
                 },
                 onCancelReminder = { recipientItem ->
                     cancelRecipientReminder(recipientItem)
@@ -696,31 +660,28 @@ private fun DialPayApp(
 
             DialPayScreen.Send -> SendScreen(
                 paddingValues = paddingValues,
-                method = runCatching { RecipientMethod.valueOf(methodName) }
-                    .getOrElse { RecipientMethod.UpiId },
-                recipient = recipient,
-                amount = amount,
-                note = note,
-                pin = pin,
+                method = sendDraftUiState.method,
+                recipient = sendDraftUiState.recipient,
+                amount = sendDraftUiState.amount,
+                note = sendDraftUiState.note,
+                pin = sendDraftUiState.pin,
                 onMethodChange = {
-                    methodName = it.name
-                    settingsStore.saveDefaultMethod(it.name)
+                    sendDraftViewModel.setMethod(it)
                 },
-                onRecipientChange = { recipient = it },
-                onAmountChange = { amount = it },
-                onNoteChange = { note = it },
-                onPinChange = { pin = it },
+                onRecipientChange = { sendDraftViewModel.setRecipient(it) },
+                onAmountChange = { sendDraftViewModel.setAmount(it) },
+                onNoteChange = { sendDraftViewModel.setNote(it) },
+                onPinChange = { sendDraftViewModel.setPin(it) },
                 onBack = { screenName = DialPayScreen.Home.name },
                 onContinue = { screenName = DialPayScreen.Confirm.name }
             )
 
             DialPayScreen.Confirm -> ConfirmScreen(
                 paddingValues = paddingValues,
-                method = runCatching { RecipientMethod.valueOf(methodName) }
-                    .getOrElse { RecipientMethod.UpiId },
-                recipient = recipient,
-                amount = amount,
-                note = note,
+                method = sendDraftUiState.method,
+                recipient = sendDraftUiState.recipient,
+                amount = sendDraftUiState.amount,
+                note = sendDraftUiState.note,
                 onEdit = { screenName = DialPayScreen.Send.name },
                 onPayNow = { startSendMoney() }
             )
@@ -787,8 +748,7 @@ private fun DialPayApp(
             DialPayScreen.Settings -> SettingsScreen(
                 paddingValues = paddingValues,
                 themeMode = currentThemeMode,
-                defaultMethod = runCatching { RecipientMethod.valueOf(methodName) }
-                    .getOrElse { RecipientMethod.UpiId },
+                defaultMethod = sendDraftUiState.method,
                 appLockEnabled = appLockEnabled,
                 selectedSimLabel = formatSelectedSimLabel(
                     preferredSubscriptionId,
@@ -796,24 +756,25 @@ private fun DialPayApp(
                 ),
                 simSubscriptions = simSubscriptions,
                 readPhoneStatePermissionGranted = hasReadPhoneStatePermission(context),
-                onThemeModeChange = onThemeModeChange,
+                onThemeModeChange = {
+                    settingsViewModel.setThemeMode(it)
+                    onThemeModeChange(it)
+                },
                 onDefaultMethodChange = {
-                    methodName = it.name
-                    settingsStore.saveDefaultMethod(it.name)
+                    sendDraftViewModel.setMethod(it)
                 },
                 onRequestPhoneStatePermission = {
                     phoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
                 },
                 onSelectSubscription = { selection ->
-                    preferredSubscriptionId = selection
-                    settingsStore.savePreferredSubscriptionId(selection)
+                    settingsViewModel.setPreferredSubscription(selection)
                 },
                 onRefreshSimOptions = { refreshSimSubscriptions() },
                 onToggleAppLock = {
-                    appLockEnabled = !appLockEnabled
-                    settingsStore.saveAppLockEnabled(appLockEnabled)
-                    appLockCoordinator.setEnabled(appLockEnabled)
-                    if (appLockEnabled) {
+                    val nextEnabled = !appLockEnabled
+                    settingsViewModel.setAppLockEnabled(nextEnabled)
+                    appLockCoordinator.setEnabled(nextEnabled)
+                    if (nextEnabled) {
                         appLockCoordinator.onAppBackgrounded()
                     }
                     lockNonce += 1
@@ -1002,7 +963,7 @@ private fun RecipientsScreen(
     onUseRecipient: (SavedRecipient) -> Unit,
     onToggleFavorite: (SavedRecipient) -> Unit,
     onDelete: (SavedRecipient) -> Unit,
-    onScheduleReminder: (SavedRecipient, Int) -> Unit,
+    onScheduleReminder: (SavedRecipient, Int, Int) -> Unit,
     onCancelReminder: (SavedRecipient) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -1049,7 +1010,7 @@ private fun RecipientsScreen(
                     Text("Active reminders")
                     activeReminders.forEach { reminder ->
                         Text(
-                            "${reminder.recipientLabel}: ${formatTimestamp(reminder.triggerAtMs)}"
+                            "${reminder.recipientLabel}: ${formatTimestamp(reminder.triggerAtMs)} · ${ReminderPlanner.formatRepeatLabel(reminder.repeatIntervalDays)}"
                         )
                     }
                 }
@@ -1074,9 +1035,11 @@ private fun RecipientsScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = { onUseRecipient(item) }) { Text("Use") }
                                 TextButton(onClick = { onToggleFavorite(item) }) { Text("Favorite") }
-                                TextButton(onClick = { onScheduleReminder(item, 1) }) { Text("Remind 1d") }
-                                TextButton(onClick = { onScheduleReminder(item, 3) }) { Text("Remind 3d") }
-                                TextButton(onClick = { onScheduleReminder(item, 7) }) { Text("Remind 7d") }
+                                TextButton(onClick = { onScheduleReminder(item, 1, 0) }) { Text("Remind 1d") }
+                                TextButton(onClick = { onScheduleReminder(item, 3, 0) }) { Text("Remind 3d") }
+                                TextButton(onClick = { onScheduleReminder(item, 7, 0) }) { Text("Remind 7d") }
+                                TextButton(onClick = { onScheduleReminder(item, 1, 7) }) { Text("Weekly") }
+                                TextButton(onClick = { onScheduleReminder(item, 1, 30) }) { Text("Monthly") }
                                 TextButton(onClick = { onCancelReminder(item) }) { Text("Cancel reminder") }
                                 TextButton(onClick = { onDelete(item) }) { Text("Delete") }
                             }

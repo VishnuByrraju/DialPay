@@ -25,5 +25,11 @@ class ReminderPlannerTest {
         assertEquals("1 day", ReminderPlanner.formatDaysLabel(1))
         assertEquals("3 days", ReminderPlanner.formatDaysLabel(3))
     }
+
+    @Test
+    fun formatRepeatLabel_handles_one_time_and_recurring() {
+        assertEquals("One-time", ReminderPlanner.formatRepeatLabel(0))
+        assertEquals("Repeats every 7 days", ReminderPlanner.formatRepeatLabel(7))
+    }
 }
 

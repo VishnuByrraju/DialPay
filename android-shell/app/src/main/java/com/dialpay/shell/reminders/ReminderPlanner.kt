@@ -6,8 +6,20 @@ object ReminderPlanner {
         return nowMs + safeDays * MILLIS_PER_DAY
     }
 
+    fun nextRepeatTrigger(repeatDays: Int, nowMs: Long = System.currentTimeMillis()): Long {
+        return triggerAfterDays(repeatDays.coerceAtLeast(1), nowMs)
+    }
+
     fun formatDaysLabel(days: Int): String {
         return if (days == 1) "1 day" else "$days days"
+    }
+
+    fun formatRepeatLabel(repeatDays: Int): String {
+        return if (repeatDays <= 0) {
+            "One-time"
+        } else {
+            "Repeats every ${formatDaysLabel(repeatDays)}"
+        }
     }
 
     fun buildReminderTitle(recipientLabel: String): String {

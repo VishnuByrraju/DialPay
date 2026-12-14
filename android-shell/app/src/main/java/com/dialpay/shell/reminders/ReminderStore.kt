@@ -11,6 +11,7 @@ data class PaymentReminder(
     val recipientLabel: String,
     val note: String,
     val triggerAtMs: Long,
+    val repeatIntervalDays: Int,
     val createdAtMs: Long,
     val active: Boolean,
 )
@@ -35,6 +36,7 @@ class ReminderStore(context: Context) {
         recipientLabel: String,
         note: String,
         triggerAtMs: Long,
+        repeatIntervalDays: Int = 0,
     ): PaymentReminder {
         val now = System.currentTimeMillis()
         val cleanValue = recipientValue.trim()
@@ -50,6 +52,7 @@ class ReminderStore(context: Context) {
                     recipientLabel = cleanLabel,
                     note = cleanNote,
                     triggerAtMs = safeTrigger,
+                    repeatIntervalDays = repeatIntervalDays.coerceAtLeast(0),
                     createdAtMs = now,
                     active = true,
                 )
@@ -60,6 +63,7 @@ class ReminderStore(context: Context) {
                 recipientLabel = cleanLabel,
                 note = cleanNote,
                 triggerAtMs = safeTrigger,
+                repeatIntervalDays = repeatIntervalDays.coerceAtLeast(0),
                 createdAtMs = now,
                 active = true,
             )
@@ -91,6 +95,7 @@ class ReminderStore(context: Context) {
             recipientLabel = recipientLabel,
             note = note,
             triggerAtMs = triggerAtMs,
+            repeatIntervalDays = repeatIntervalDays,
             createdAtMs = createdAtMs,
             active = active,
         )

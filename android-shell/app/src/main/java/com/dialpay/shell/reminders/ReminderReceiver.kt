@@ -19,8 +19,10 @@ class ReminderReceiver : BroadcastReceiver() {
         val reminderId = intent.getLongExtra(ReminderScheduler.EXTRA_REMINDER_ID, -1L)
         if (reminderId <= 0L) return
 
+        val recipientValue = intent.getStringExtra(ReminderScheduler.EXTRA_RECIPIENT_VALUE).orEmpty()
         val recipientLabel = intent.getStringExtra(ReminderScheduler.EXTRA_RECIPIENT_LABEL).orEmpty()
         val note = intent.getStringExtra(ReminderScheduler.EXTRA_NOTE).orEmpty()
+        val repeatDays = intent.getIntExtra(ReminderScheduler.EXTRA_REPEAT_DAYS, 0).coerceAtLeast(0)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -41,7 +43,20 @@ class ReminderReceiver : BroadcastReceiver() {
             .build()
 
         NotificationManagerCompat.from(context).notify(reminderId.toInt(), notification)
-        ReminderStore(context).deactivateById(reminderId)
+
+        val store = ReminderStore(context)
+        store.deactivateById(reminderId)
+
+        if (repeatDays > 0 && recipientValue.isNotBlank()) {
+            val nextReminder = store.schedule(
+                recipientValue = recipientValue,
+                recipientLabel = recipientLabel,
+                note = note,
+                triggerAtMs = ReminderPlanner.nextRepeatTrigger(repeatDays),
+                repeatIntervalDays = repeatDays,
+            )
+            ReminderScheduler(context).schedule(nextReminder)
+        }
     }
 
     private fun ensureChannel(context: Context) {

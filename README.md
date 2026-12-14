@@ -36,6 +36,8 @@ MVP scaffold complete:
 - Dedicated `HistoryDetailViewModel` for detail/reconciliation/audit note orchestration
 - Local scheduled payment reminders (Room + AlarmManager + notifications) with recipient-level quick scheduling
 - Recipient flow extraction into `RecipientViewModel` + repository seam (recipients/reminders)
+- Rule-based recurring reminders (weekly/monthly repeat scheduling handled locally on-device)
+- Send draft, settings and permission orchestration moved into dedicated ViewModels (`SendDraftViewModel`, `SettingsViewModel`, `PermissionViewModel`)
 
 ## Repository layout
 

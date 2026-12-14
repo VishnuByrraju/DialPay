@@ -16,7 +16,12 @@ interface RecipientRepository {
     fun clearRecipients()
 
     fun listReminders(): List<PaymentReminder>
-    fun scheduleReminder(recipient: SavedRecipient, days: Int, note: String): PaymentReminder
+    fun scheduleReminder(
+        recipient: SavedRecipient,
+        days: Int,
+        note: String,
+        repeatDays: Int,
+    ): PaymentReminder
     fun cancelReminder(recipientValue: String)
     fun clearReminders()
 }
@@ -51,7 +56,12 @@ class LocalRecipientRepository(
 
     override fun listReminders(): List<PaymentReminder> = reminderStore.listActive()
 
-    override fun scheduleReminder(recipient: SavedRecipient, days: Int, note: String): PaymentReminder {
+    override fun scheduleReminder(
+        recipient: SavedRecipient,
+        days: Int,
+        note: String,
+        repeatDays: Int,
+    ): PaymentReminder {
         val existing = reminderStore.findActiveByRecipient(recipient.value)
         if (existing != null) {
             reminderScheduler.cancel(existing.id)
@@ -63,6 +73,7 @@ class LocalRecipientRepository(
             recipientLabel = if (recipient.nickname.isNotBlank()) recipient.nickname else recipient.value,
             note = note,
             triggerAtMs = ReminderPlanner.triggerAfterDays(days),
+            repeatIntervalDays = repeatDays,
         )
         reminderScheduler.schedule(reminder)
         return reminder
