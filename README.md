@@ -27,6 +27,8 @@ MVP scaffold complete:
 - Room-backed local history and recipient persistence with one-time migration from legacy SharedPreferences
 - DataStore-backed settings (theme, default method, app lock and migration flags)
 - Biometric app lock flow and encrypted local history snapshot (Android Keystore via EncryptedSharedPreferences)
+- CameraX + ML Kit QR scanning screen wired into UPI URI payment prefill flow
+- Dual-SIM preference selection in Settings with subscription-aware USSD requests
 
 ## Repository layout
 

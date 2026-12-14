@@ -177,6 +177,9 @@ private fun DialPayApp(
     var pendingQuickTitle by rememberSaveable { mutableStateOf("") }
     var recipientNickname by rememberSaveable { mutableStateOf("") }
     var historyQuery by rememberSaveable { mutableStateOf("") }
+    var preferredSubscriptionId by rememberSaveable {
+        mutableStateOf(settingsStore.loadPreferredSubscriptionId())
+    }
     var appLockEnabled by rememberSaveable { mutableStateOf(settingsStore.isAppLockEnabled()) }
     val appLockCoordinator = remember(appLockEnabled) { AppLockCoordinator(appLockEnabled) }
     var lockNonce by rememberSaveable { mutableStateOf(if (appLockCoordinator.isLocked) 1 else 0) }
@@ -184,6 +187,7 @@ private fun DialPayApp(
     val trace = remember { mutableStateListOf<String>() }
     val historyEntries = remember { mutableStateListOf<HistoryEntry>() }
     val savedRecipients = remember { mutableStateListOf<SavedRecipient>() }
+    val simSubscriptions = remember { mutableStateListOf<SimSubscription>() }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(appLockEnabled) {
@@ -218,9 +222,19 @@ private fun DialPayApp(
         savedRecipients.addAll(recipientStore.load())
     }
 
+    fun refreshSimSubscriptions() {
+        if (!hasReadPhoneStatePermission(context)) {
+            simSubscriptions.clear()
+            return
+        }
+        simSubscriptions.clear()
+        simSubscriptions.addAll(ussdBridge.listActiveSubscriptions())
+    }
+
     LaunchedEffect(Unit) {
         refreshHistory()
         refreshRecipients()
+        refreshSimSubscriptions()
     }
 
     suspend fun executePaymentFlow() {
@@ -235,6 +249,10 @@ private fun DialPayApp(
             amount = amount,
             note = note,
             pin = pin,
+            preferredSubscriptionId = resolveSubscriptionForRequest(
+                preferredSubscriptionId,
+                simSubscriptions,
+            ),
         )
 
         trace.clear()
@@ -262,8 +280,13 @@ private fun DialPayApp(
 
     suspend fun executeQuickUssd(title: String, requestCode: String) {
         trace.clear()
-        trace += "Dialing $requestCode"
-        val result = ussdBridge.sendUssdSuspend(requestCode)
+        val selectedSubId = resolveSubscriptionForRequest(preferredSubscriptionId, simSubscriptions)
+        trace += if (selectedSubId == null) {
+            "Dialing $requestCode (SIM: Auto)"
+        } else {
+            "Dialing $requestCode (SIM ID: $selectedSubId)"
+        }
+        val result = ussdBridge.sendUssdSuspend(requestCode, selectedSubId)
         result.onSuccess {
             trace += "Response: ${it.take(240)}"
             statusMessage = "$title response received"
@@ -320,6 +343,26 @@ private fun DialPayApp(
             pendingQuickTitle = ""
             pendingQuickCode = ""
             statusMessage = "CALL_PHONE permission is required for USSD mode"
+            screenName = DialPayScreen.Result.name
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            statusMessage = "Camera permission is required for QR scanning"
+            screenName = DialPayScreen.Result.name
+        }
+    }
+
+    val phoneStatePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            refreshSimSubscriptions()
+        } else {
+            statusMessage = "Phone state permission is required to list dual-SIM options"
             screenName = DialPayScreen.Result.name
         }
     }
@@ -462,6 +505,10 @@ private fun DialPayApp(
                 paddingValues = paddingValues,
                 ussdAvailable = ussdBridge.canAttemptUssd(),
                 callPermissionGranted = hasCallPermission(context),
+                selectedSimLabel = formatSelectedSimLabel(
+                    preferredSubscriptionId,
+                    simSubscriptions,
+                ),
                 recentRecipients = savedRecipients.take(3),
                 onSendMoney = { screenName = DialPayScreen.Send.name },
                 onScanQr = { screenName = DialPayScreen.Qr.name },
@@ -498,10 +545,15 @@ private fun DialPayApp(
                 }
             )
 
-            DialPayScreen.Qr -> QrPayloadScreen(
+            DialPayScreen.Qr -> QrScanScreen(
                 paddingValues = paddingValues,
+                cameraPermissionGranted = hasCameraPermission(context),
                 payload = qrPayload,
+                onScanned = { qrPayload = it },
                 onPayloadChange = { qrPayload = it },
+                onRequestCameraPermission = {
+                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                },
                 onBack = { screenName = DialPayScreen.Home.name },
                 onApply = { applyQrPayload() },
             )
@@ -601,11 +653,25 @@ private fun DialPayApp(
                 defaultMethod = runCatching { RecipientMethod.valueOf(methodName) }
                     .getOrElse { RecipientMethod.UpiId },
                 appLockEnabled = appLockEnabled,
+                selectedSimLabel = formatSelectedSimLabel(
+                    preferredSubscriptionId,
+                    simSubscriptions,
+                ),
+                simSubscriptions = simSubscriptions,
+                readPhoneStatePermissionGranted = hasReadPhoneStatePermission(context),
                 onThemeModeChange = onThemeModeChange,
                 onDefaultMethodChange = {
                     methodName = it.name
                     settingsStore.saveDefaultMethod(it.name)
                 },
+                onRequestPhoneStatePermission = {
+                    phoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+                },
+                onSelectSubscription = { selection ->
+                    preferredSubscriptionId = selection
+                    settingsStore.savePreferredSubscriptionId(selection)
+                },
+                onRefreshSimOptions = { refreshSimSubscriptions() },
                 onToggleAppLock = {
                     appLockEnabled = !appLockEnabled
                     settingsStore.saveAppLockEnabled(appLockEnabled)
@@ -630,10 +696,17 @@ private suspend fun runSendMoneyFlow(
     amount: String,
     note: String,
     pin: String,
+    preferredSubscriptionId: Int?,
 ): UssdRunResult {
     val trace = mutableListOf<String>()
 
     return try {
+        trace += if (preferredSubscriptionId == null) {
+            "USSD SIM routing: Auto"
+        } else {
+            "USSD SIM routing: ID $preferredSubscriptionId"
+        }
+
         val methodCode = when (method) {
             RecipientMethod.MobileNumber -> "1"
             RecipientMethod.UpiId -> "3"
@@ -664,7 +737,7 @@ private suspend fun runSendMoneyFlow(
             val isPinPayload = index == outboundPayloads.lastIndex
             trace += "TX${index + 1}: ${if (isPinPayload) "****" else payload}"
 
-            val response = ussdBridge.sendUssdSuspend(payload)
+            val response = ussdBridge.sendUssdSuspend(payload, preferredSubscriptionId)
             response.onSuccess {
                 trace += "RX${index + 1}: ${it.take(180)}"
             }.onFailure {
@@ -696,6 +769,7 @@ private fun HomeScreen(
     paddingValues: PaddingValues,
     ussdAvailable: Boolean,
     callPermissionGranted: Boolean,
+    selectedSimLabel: String,
     recentRecipients: List<SavedRecipient>,
     onSendMoney: () -> Unit,
     onScanQr: () -> Unit,
@@ -720,6 +794,7 @@ private fun HomeScreen(
                 Text("Cellular network required. Mobile data not required.")
                 Text("USSD availability: ${if (ussdAvailable) "Available" else "Unavailable"}")
                 Text("Call permission: ${if (callPermissionGranted) "Granted" else "Required"}")
+                Text("Active SIM routing: $selectedSimLabel")
             }
         }
 
@@ -740,7 +815,7 @@ private fun HomeScreen(
             Text("Send Money")
         }
         Button(onClick = onScanQr, modifier = Modifier.fillMaxWidth()) {
-            Text("Scan UPI QR (Paste)")
+            Text("Scan UPI QR")
         }
         Button(onClick = onRecipients, modifier = Modifier.fillMaxWidth()) {
             Text("Recipients")
@@ -792,10 +867,13 @@ private fun AppLockScreen(
 }
 
 @Composable
-private fun QrPayloadScreen(
+private fun QrScanScreen(
     paddingValues: PaddingValues,
+    cameraPermissionGranted: Boolean,
     payload: String,
+    onScanned: (String) -> Unit,
     onPayloadChange: (String) -> Unit,
+    onRequestCameraPermission: () -> Unit,
     onBack: () -> Unit,
     onApply: () -> Unit,
 ) {
@@ -806,8 +884,31 @@ private fun QrPayloadScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("UPI QR Payload")
-        Text("Paste a UPI QR URI like upi://pay?pa=... to parse locally")
+        Text("Scan UPI QR")
+        Text("Scan a QR with camera, or paste a UPI URI manually")
+
+        if (cameraPermissionGranted) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                CameraQrScanner(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(260.dp),
+                    onDetected = onScanned,
+                )
+            }
+        } else {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Camera permission is needed for live scanning")
+                    Button(onClick = onRequestCameraPermission, modifier = Modifier.fillMaxWidth()) {
+                        Text("Grant camera permission")
+                    }
+                }
+            }
+        }
 
         OutlinedTextField(
             value = payload,
@@ -820,7 +921,7 @@ private fun QrPayloadScreen(
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TextButton(onClick = onBack) { Text("Back") }
-            Button(onClick = onApply) { Text("Use this QR") }
+            Button(onClick = onApply) { Text("Use scanned QR") }
         }
     }
 }
@@ -902,8 +1003,14 @@ private fun SettingsScreen(
     themeMode: AppThemeMode,
     defaultMethod: RecipientMethod,
     appLockEnabled: Boolean,
+    selectedSimLabel: String,
+    simSubscriptions: List<SimSubscription>,
+    readPhoneStatePermissionGranted: Boolean,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onDefaultMethodChange: (RecipientMethod) -> Unit,
+    onRequestPhoneStatePermission: () -> Unit,
+    onSelectSubscription: (Int?) -> Unit,
+    onRefreshSimOptions: () -> Unit,
     onToggleAppLock: () -> Unit,
     onClearLocalData: () -> Unit,
     onBack: () -> Unit,
@@ -959,6 +1066,40 @@ private fun SettingsScreen(
                 Text(if (appLockEnabled) "Biometric lock is enabled" else "Biometric lock is disabled")
                 Button(onClick = onToggleAppLock, modifier = Modifier.fillMaxWidth()) {
                     Text(if (appLockEnabled) "Disable app lock" else "Enable app lock")
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Preferred SIM for USSD")
+                Text("Current: $selectedSimLabel")
+
+                if (!readPhoneStatePermissionGranted) {
+                    Button(onClick = onRequestPhoneStatePermission, modifier = Modifier.fillMaxWidth()) {
+                        Text("Grant SIM permission")
+                    }
+                } else {
+                    Button(onClick = { onSelectSubscription(null) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Use Auto SIM")
+                    }
+
+                    if (simSubscriptions.isEmpty()) {
+                        Text("No active SIMs detected")
+                    } else {
+                        simSubscriptions.forEach { sim ->
+                            Button(
+                                onClick = { onSelectSubscription(sim.subscriptionId) },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("${sim.label} (SIM ${sim.slotIndex + 1})")
+                            }
+                        }
+                    }
+
+                    TextButton(onClick = onRefreshSimOptions, modifier = Modifier.fillMaxWidth()) {
+                        Text("Refresh SIM list")
+                    }
                 }
             }
         }
@@ -1226,6 +1367,16 @@ private fun HistoryScreen(
 
 private fun hasCallPermission(context: Context): Boolean {
     return ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) ==
+        PackageManager.PERMISSION_GRANTED
+}
+
+private fun hasCameraPermission(context: Context): Boolean {
+    return ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+        PackageManager.PERMISSION_GRANTED
+}
+
+private fun hasReadPhoneStatePermission(context: Context): Boolean {
+    return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
         PackageManager.PERMISSION_GRANTED
 }
 

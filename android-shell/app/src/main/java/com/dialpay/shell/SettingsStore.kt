@@ -3,6 +3,7 @@ package com.dialpay.shell
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.first
@@ -42,6 +43,23 @@ class SettingsStore(context: Context) {
         runBlocking {
             appContext.dataStore.edit { prefs ->
                 prefs[KEY_DEFAULT_METHOD] = method
+            }
+        }
+    }
+
+    fun loadPreferredSubscriptionId(): Int? {
+        return runBlocking {
+            appContext.dataStore.data.map { prefs ->
+                val value = prefs[KEY_PREFERRED_SUBSCRIPTION_ID] ?: -1
+                if (value >= 0) value else null
+            }.first()
+        }
+    }
+
+    fun savePreferredSubscriptionId(subscriptionId: Int?) {
+        runBlocking {
+            appContext.dataStore.edit { prefs ->
+                prefs[KEY_PREFERRED_SUBSCRIPTION_ID] = subscriptionId ?: -1
             }
         }
     }
@@ -98,6 +116,7 @@ class SettingsStore(context: Context) {
         private val Context.dataStore by preferencesDataStore(name = "dialpay_settings")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_DEFAULT_METHOD = stringPreferencesKey("default_method")
+        private val KEY_PREFERRED_SUBSCRIPTION_ID = intPreferencesKey("preferred_subscription_id")
         private val KEY_APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         private val KEY_HISTORY_MIGRATED = booleanPreferencesKey("history_migrated")
         private val KEY_RECIPIENTS_MIGRATED = booleanPreferencesKey("recipients_migrated")

@@ -7,9 +7,16 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+
+data class SimSubscription(
+    val subscriptionId: Int,
+    val slotIndex: Int,
+    val label: String,
+)
 
 class UssdBridge(private val context: Context) {
 
@@ -22,44 +29,85 @@ class UssdBridge(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun sendUssd(request: String, callback: (Result<String>) -> Unit) {
-        val telephonyManager = context.getSystemService(TelephonyManager::class.java)
-        if (telephonyManager == null) {
+    fun listActiveSubscriptions(): List<SimSubscription> {
+        val subscriptionManager = context.getSystemService(SubscriptionManager::class.java)
+            ?: return emptyList()
+
+        val active = try {
+            subscriptionManager.activeSubscriptionInfoList ?: emptyList()
+        } catch (_: SecurityException) {
+            return emptyList()
+        }
+
+        return active.map { info ->
+            val display = info.displayName?.toString()?.trim().orEmpty()
+            val carrier = info.carrierName?.toString()?.trim().orEmpty()
+            val label = when {
+                display.isNotBlank() -> display
+                carrier.isNotBlank() -> carrier
+                else -> "SIM ${info.simSlotIndex + 1}"
+            }
+            SimSubscription(
+                subscriptionId = info.subscriptionId,
+                slotIndex = info.simSlotIndex,
+                label = label,
+            )
+        }.sortedBy { it.slotIndex }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun sendUssd(
+        request: String,
+        subscriptionId: Int? = null,
+        callback: (Result<String>) -> Unit,
+    ) {
+        val baseTelephonyManager = context.getSystemService(TelephonyManager::class.java)
+        if (baseTelephonyManager == null) {
             callback(Result.failure(IllegalStateException("TelephonyManager unavailable")))
             return
         }
 
-        val mainHandler = Handler(Looper.getMainLooper())
-        telephonyManager.sendUssdRequest(
-            request,
-            object : TelephonyManager.UssdResponseCallback() {
-                override fun onReceiveUssdResponse(
-                    telephonyManager: TelephonyManager,
-                    request: String,
-                    response: CharSequence
-                ) {
-                    callback(Result.success(response.toString()))
-                }
+        val telephonyManager = if (subscriptionId != null) {
+            baseTelephonyManager.createForSubscriptionId(subscriptionId)
+        } else {
+            baseTelephonyManager
+        }
 
-                override fun onReceiveUssdResponseFailed(
-                    telephonyManager: TelephonyManager,
-                    request: String,
-                    failureCode: Int
-                ) {
-                    callback(
-                        Result.failure(
-                            IllegalStateException("USSD failed with code $failureCode")
+        val mainHandler = Handler(Looper.getMainLooper())
+        try {
+            telephonyManager.sendUssdRequest(
+                request,
+                object : TelephonyManager.UssdResponseCallback() {
+                    override fun onReceiveUssdResponse(
+                        telephonyManager: TelephonyManager,
+                        request: String,
+                        response: CharSequence
+                    ) {
+                        callback(Result.success(response.toString()))
+                    }
+
+                    override fun onReceiveUssdResponseFailed(
+                        telephonyManager: TelephonyManager,
+                        request: String,
+                        failureCode: Int
+                    ) {
+                        callback(
+                            Result.failure(
+                                IllegalStateException("USSD failed with code $failureCode")
+                            )
                         )
-                    )
-                }
-            },
-            mainHandler
-        )
+                    }
+                },
+                mainHandler
+            )
+        } catch (error: Throwable) {
+            callback(Result.failure(error))
+        }
     }
 
-    suspend fun sendUssdSuspend(request: String): Result<String> {
+    suspend fun sendUssdSuspend(request: String, subscriptionId: Int? = null): Result<String> {
         return suspendCancellableCoroutine { continuation ->
-            sendUssd(request) { result ->
+            sendUssd(request, subscriptionId) { result ->
                 continuation.resume(result)
             }
         }
