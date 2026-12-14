@@ -54,6 +54,9 @@ cargo run -p dialpay-cli -- demo
 # Android (after Java + SDK setup)
 cd android-shell
 ./gradlew assembleDebug bundleDebug testDebugUnitTest
+
+# Full local package output (Rust + Android + checksums)
+pwsh ./scripts/package-all.ps1
 ```
 
 ## Android integration
