@@ -4,12 +4,13 @@ on:
   push:
     tags:
       - "v*.*.*"
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  release:
+  release-cli:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -20,14 +21,16 @@ jobs:
 
       - name: Build release artifacts
         run: |
+          set -euxo pipefail
           cargo build --workspace --release
           mkdir -p dist
-          cp target/release/dialpay-cli dist/ || true
+          cp target/release/dialpay-cli dist/
 
       - name: Create checksums
         run: |
+          set -euxo pipefail
           cd dist
-          sha256sum * > SHA256SUMS.txt || true
+          sha256sum * > SHA256SUMS.txt
 
       - name: Upload release
         uses: softprops/action-gh-release@v2
@@ -35,8 +38,7 @@ jobs:
           files: |
             dist/*
 
-  android-package:
-    if: ${{ hashFiles('android-shell/gradlew') != '' }}
+  release-android:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -48,19 +50,31 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Setup Android command line tools
+        run: |
+          set -euxo pipefail
+          ANDROID_HOME="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -L --retry 5 --retry-delay 5 -o "$RUNNER_TEMP/cmdline-tools.zip" "https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip"
+          unzip -q "$RUNNER_TEMP/cmdline-tools.zip" -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
       - name: Install Android packages
         run: |
-          yes | sdkmanager --licenses
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973"
+          set -euxo pipefail
+          yes | sdkmanager --sdk_root="$ANDROID_HOME" --licenses
+          sdkmanager --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Install cargo-ndk
-        run: cargo install cargo-ndk
+        run: cargo install cargo-ndk --locked
 
       - name: Add Android Rust targets
         run: |
@@ -70,7 +84,16 @@ jobs:
           rustup target add i686-linux-android
 
       - name: Build native libraries
-        run: ./scripts/build-rust-android.sh
+        run: |
+          set -euxo pipefail
+          rm -rf android-shell/app/src/main/jniLibs
+          mkdir -p android-shell/app/src/main/jniLibs
+          pushd crates/dialpay-ffi
+          cargo ndk -t arm64-v8a -o ../../android-shell/app/src/main/jniLibs build --release
+          cargo ndk -t armeabi-v7a -o ../../android-shell/app/src/main/jniLibs build --release
+          cargo ndk -t x86_64 -o ../../android-shell/app/src/main/jniLibs build --release
+          cargo ndk -t x86 -o ../../android-shell/app/src/main/jniLibs build --release
+          popd
 
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
@@ -78,6 +101,7 @@ jobs:
       - name: Build Android debug packages
         working-directory: android-shell
         run: |
+          set -euxo pipefail
           chmod +x ./gradlew
           ./gradlew testDebugUnitTest assembleDebug bundleDebug lintDebug
 
