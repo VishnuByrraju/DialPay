@@ -46,6 +46,20 @@ data class HistoryAuditEventEntity(
     val createdAtMs: Long,
 )
 
+@Entity(
+    tableName = "scheduled_reminders",
+    indices = [Index("recipientValue")],
+)
+data class ScheduledReminderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val recipientValue: String,
+    val recipientLabel: String,
+    val note: String,
+    val triggerAtMs: Long,
+    val createdAtMs: Long,
+    val active: Boolean,
+)
+
 @Dao
 interface HistoryDao {
     @Query("SELECT * FROM history_entries ORDER BY completedAtMs DESC LIMIT :limit")
@@ -112,15 +126,42 @@ interface HistoryAuditDao {
     suspend fun deleteOrphans()
 }
 
+@Dao
+interface ReminderDao {
+    @Query("SELECT * FROM scheduled_reminders WHERE active = 1 ORDER BY triggerAtMs ASC")
+    suspend fun listActive(): List<ScheduledReminderEntity>
+
+    @Query("SELECT * FROM scheduled_reminders WHERE lower(recipientValue) = lower(:recipientValue) AND active = 1 LIMIT 1")
+    suspend fun findActiveByRecipient(recipientValue: String): ScheduledReminderEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(reminder: ScheduledReminderEntity): Long
+
+    @Query("UPDATE scheduled_reminders SET active = 0 WHERE lower(recipientValue) = lower(:recipientValue)")
+    suspend fun deactivateByRecipient(recipientValue: String)
+
+    @Query("UPDATE scheduled_reminders SET active = 0 WHERE id = :id")
+    suspend fun deactivateById(id: Long)
+
+    @Query("DELETE FROM scheduled_reminders")
+    suspend fun clear()
+}
+
 @Database(
-    entities = [HistoryEntity::class, RecipientEntity::class, HistoryAuditEventEntity::class],
-    version = 3,
+    entities = [
+        HistoryEntity::class,
+        RecipientEntity::class,
+        HistoryAuditEventEntity::class,
+        ScheduledReminderEntity::class,
+    ],
+    version = 4,
     exportSchema = false,
 )
 abstract class DialPayDatabase : RoomDatabase() {
     abstract fun historyDao(): HistoryDao
     abstract fun recipientDao(): RecipientDao
     abstract fun historyAuditDao(): HistoryAuditDao
+    abstract fun reminderDao(): ReminderDao
 
     companion object {
         @Volatile
@@ -132,7 +173,7 @@ abstract class DialPayDatabase : RoomDatabase() {
                     context.applicationContext,
                     DialPayDatabase::class.java,
                     "dialpay_local.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build().also { INSTANCE = it }
             }
         }
@@ -158,6 +199,25 @@ abstract class DialPayDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_history_audit_events_historyId " +
                         "ON history_audit_events(historyId)"
+                )
+            }
+        }
+
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS scheduled_reminders (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "recipientValue TEXT NOT NULL, " +
+                        "recipientLabel TEXT NOT NULL, " +
+                        "note TEXT NOT NULL, " +
+                        "triggerAtMs INTEGER NOT NULL, " +
+                        "createdAtMs INTEGER NOT NULL, " +
+                        "active INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_scheduled_reminders_recipientValue " +
+                        "ON scheduled_reminders(recipientValue)"
                 )
             }
         }

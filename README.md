@@ -34,6 +34,8 @@ MVP scaffold complete:
 - Initial ViewModel/repository seams for payment orchestration and history workflows (DI-ready path)
 - Room-backed transaction audit timeline (created, reconciled, retry prefill, note) in history detail
 - Dedicated `HistoryDetailViewModel` for detail/reconciliation/audit note orchestration
+- Local scheduled payment reminders (Room + AlarmManager + notifications) with recipient-level quick scheduling
+- Recipient flow extraction into `RecipientViewModel` + repository seam (recipients/reminders)
 
 ## Repository layout
 
