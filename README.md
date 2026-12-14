@@ -24,6 +24,9 @@ MVP scaffold complete:
 - Payment execution stores local attempt status as pending/manual fallback unless explicitly confirmed
 - Theme modes (system/light/dark), local settings persistence and default method selection
 - Local UPI QR payload parsing, saved recipients and CSV export preview for history
+- Room-backed local history and recipient persistence with one-time migration from legacy SharedPreferences
+- DataStore-backed settings (theme, default method, app lock and migration flags)
+- Biometric app lock flow and encrypted local history snapshot (Android Keystore via EncryptedSharedPreferences)
 
 ## Repository layout
 

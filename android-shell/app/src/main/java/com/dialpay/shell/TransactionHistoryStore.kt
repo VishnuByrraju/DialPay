@@ -1,8 +1,7 @@
 package com.dialpay.shell
 
 import android.content.Context
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.coroutines.runBlocking
 
 data class HistoryEntry(
     val recipient: String,
@@ -11,48 +10,51 @@ data class HistoryEntry(
     val statusText: String
 )
 
-class TransactionHistoryStore(context: Context) {
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+class TransactionHistoryStore(
+    context: Context,
+    settingsStore: SettingsStore,
+) {
+    private val historyDao = DialPayDatabase.get(context).historyDao()
+
+    init {
+        LegacyDataMigration.migrateHistoryIfNeeded(
+            context = context,
+            settingsStore = settingsStore,
+            historyDao = historyDao,
+        )
+    }
 
     fun load(): List<HistoryEntry> {
-        val raw = prefs.getString(KEY_ITEMS, null) ?: return emptyList()
-        return runCatching {
-            val array = JSONArray(raw)
-            buildList {
-                for (i in 0 until array.length()) {
-                    val obj = array.getJSONObject(i)
-                    add(
-                        HistoryEntry(
-                            recipient = obj.optString("recipient"),
-                            amountPaise = obj.optLong("amountPaise"),
-                            completedAtMs = obj.optLong("completedAtMs"),
-                            statusText = obj.optString("statusText")
-                        )
-                    )
-                }
+        return runBlocking {
+            historyDao.list().map {
+                HistoryEntry(
+                    recipient = it.recipient,
+                    amountPaise = it.amountPaise,
+                    completedAtMs = it.completedAtMs,
+                    statusText = it.statusText,
+                )
             }
-        }.getOrDefault(emptyList())
+        }
     }
 
     fun prepend(entry: HistoryEntry, maxItems: Int = 50) {
-        val current = load().toMutableList()
-        current.add(0, entry)
-        val trimmed = current.take(maxItems)
-        val array = JSONArray()
-        trimmed.forEach { item ->
-            array.put(
-                JSONObject()
-                    .put("recipient", item.recipient)
-                    .put("amountPaise", item.amountPaise)
-                    .put("completedAtMs", item.completedAtMs)
-                    .put("statusText", item.statusText)
+        runBlocking {
+            historyDao.insert(
+                HistoryEntity(
+                    recipient = entry.recipient,
+                    amountPaise = entry.amountPaise,
+                    completedAtMs = entry.completedAtMs,
+                    statusText = entry.statusText,
+                )
             )
+            historyDao.trimTo(maxItems)
         }
-        prefs.edit().putString(KEY_ITEMS, array.toString()).apply()
     }
 
     fun clear() {
-        prefs.edit().remove(KEY_ITEMS).apply()
+        runBlocking {
+            historyDao.clear()
+        }
     }
 
     fun toCsv(): String {
@@ -71,11 +73,6 @@ class TransactionHistoryStore(context: Context) {
     private fun csvEscape(value: String): String {
         val escaped = value.replace("\"", "\"\"")
         return "\"$escaped\""
-    }
-
-    companion object {
-        private const val PREFS_NAME = "dialpay_history"
-        private const val KEY_ITEMS = "items"
     }
 }
 

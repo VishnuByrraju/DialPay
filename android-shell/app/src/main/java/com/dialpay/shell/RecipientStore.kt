@@ -1,8 +1,7 @@
 package com.dialpay.shell
 
 import android.content.Context
-import org.json.JSONArray
-import org.json.JSONObject
+import kotlinx.coroutines.runBlocking
 
 data class SavedRecipient(
     val value: String,
@@ -11,54 +10,57 @@ data class SavedRecipient(
     val lastUsedMs: Long,
 )
 
-class RecipientStore(context: Context) {
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+class RecipientStore(
+    context: Context,
+    settingsStore: SettingsStore,
+) {
+    private val recipientDao = DialPayDatabase.get(context).recipientDao()
+
+    init {
+        LegacyDataMigration.migrateRecipientsIfNeeded(
+            context = context,
+            settingsStore = settingsStore,
+            recipientDao = recipientDao,
+        )
+    }
 
     fun load(): List<SavedRecipient> {
-        val raw = prefs.getString(KEY_ITEMS, null) ?: return emptyList()
-        return runCatching {
-            val array = JSONArray(raw)
-            buildList {
-                for (i in 0 until array.length()) {
-                    val obj = array.getJSONObject(i)
-                    add(
-                        SavedRecipient(
-                            value = obj.optString("value"),
-                            nickname = obj.optString("nickname"),
-                            favorite = obj.optBoolean("favorite"),
-                            lastUsedMs = obj.optLong("lastUsedMs"),
-                        )
-                    )
-                }
+        return runBlocking {
+            recipientDao.list().map {
+                SavedRecipient(
+                    value = it.value,
+                    nickname = it.nickname,
+                    favorite = it.favorite,
+                    lastUsedMs = it.lastUsedMs,
+                )
             }
-        }.getOrDefault(emptyList())
+        }
     }
 
     fun upsert(value: String, nickname: String = "", favorite: Boolean = false) {
         val cleanValue = value.trim()
         if (cleanValue.isEmpty()) return
 
-        val now = System.currentTimeMillis()
-        val current = load().toMutableList()
-        val index = current.indexOfFirst { it.value.equals(cleanValue, ignoreCase = true) }
-        if (index >= 0) {
-            val existing = current[index]
-            current[index] = existing.copy(
-                nickname = if (nickname.isNotBlank()) nickname.trim() else existing.nickname,
-                favorite = favorite || existing.favorite,
-                lastUsedMs = now,
-            )
-        } else {
-            current.add(
-                SavedRecipient(
+        runBlocking {
+            val now = System.currentTimeMillis()
+            val existing = recipientDao.find(cleanValue)
+            val updated = if (existing != null) {
+                RecipientEntity(
+                    value = existing.value,
+                    nickname = if (nickname.isNotBlank()) nickname.trim() else existing.nickname,
+                    favorite = favorite || existing.favorite,
+                    lastUsedMs = now,
+                )
+            } else {
+                RecipientEntity(
                     value = cleanValue,
                     nickname = nickname.trim(),
                     favorite = favorite,
                     lastUsedMs = now,
                 )
-            )
+            }
+            recipientDao.upsert(updated)
         }
-        save(current)
     }
 
     fun touch(value: String) {
@@ -66,44 +68,29 @@ class RecipientStore(context: Context) {
     }
 
     fun toggleFavorite(value: String) {
-        val current = load().toMutableList()
-        val index = current.indexOfFirst { it.value.equals(value.trim(), ignoreCase = true) }
-        if (index < 0) return
-        val existing = current[index]
-        current[index] = existing.copy(favorite = !existing.favorite)
-        save(current)
+        val cleanValue = value.trim()
+        if (cleanValue.isEmpty()) return
+        runBlocking {
+            val existing = recipientDao.find(cleanValue) ?: return@runBlocking
+            recipientDao.upsert(
+                existing.copy(
+                    favorite = !existing.favorite,
+                    lastUsedMs = System.currentTimeMillis(),
+                )
+            )
+        }
     }
 
     fun delete(value: String) {
-        val current = load().filterNot { it.value.equals(value.trim(), ignoreCase = true) }
-        save(current)
+        runBlocking {
+            recipientDao.delete(value.trim())
+        }
     }
 
     fun clear() {
-        prefs.edit().remove(KEY_ITEMS).apply()
-    }
-
-    private fun save(items: List<SavedRecipient>) {
-        val sorted = items.sortedWith(
-            compareByDescending<SavedRecipient> { it.favorite }
-                .thenByDescending { it.lastUsedMs }
-        )
-        val array = JSONArray()
-        sorted.forEach { item ->
-            array.put(
-                JSONObject()
-                    .put("value", item.value)
-                    .put("nickname", item.nickname)
-                    .put("favorite", item.favorite)
-                    .put("lastUsedMs", item.lastUsedMs)
-            )
+        runBlocking {
+            recipientDao.clear()
         }
-        prefs.edit().putString(KEY_ITEMS, array.toString()).apply()
-    }
-
-    companion object {
-        private const val PREFS_NAME = "dialpay_recipients"
-        private const val KEY_ITEMS = "items"
     }
 }
 

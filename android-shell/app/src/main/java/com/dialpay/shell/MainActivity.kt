@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,6 +46,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -76,20 +79,22 @@ private data class UssdRunResult(
     val trace: List<String>,
 )
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private lateinit var ussdBridge: UssdBridge
+    private lateinit var settingsStore: SettingsStore
     private lateinit var historyStore: TransactionHistoryStore
     private lateinit var recipientStore: RecipientStore
-    private lateinit var settingsStore: SettingsStore
+    private lateinit var secureSnapshotStore: SecureSnapshotStore
     private val rustEngine: RustBridge by lazy { RustBridge.createDefault() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ussdBridge = UssdBridge(this)
-        historyStore = TransactionHistoryStore(this)
-        recipientStore = RecipientStore(this)
         settingsStore = SettingsStore(this)
+        historyStore = TransactionHistoryStore(this, settingsStore)
+        recipientStore = RecipientStore(this, settingsStore)
+        secureSnapshotStore = SecureSnapshotStore(this)
 
         setContent {
             DialPayRoot(
@@ -98,6 +103,7 @@ class MainActivity : ComponentActivity() {
                 historyStore = historyStore,
                 recipientStore = recipientStore,
                 settingsStore = settingsStore,
+                secureSnapshotStore = secureSnapshotStore,
             )
         }
     }
@@ -115,6 +121,7 @@ private fun DialPayRoot(
     historyStore: TransactionHistoryStore,
     recipientStore: RecipientStore,
     settingsStore: SettingsStore,
+    secureSnapshotStore: SecureSnapshotStore,
 ) {
     var themeMode by rememberSaveable {
         mutableStateOf(settingsStore.loadThemeMode().name)
@@ -131,6 +138,7 @@ private fun DialPayRoot(
                 historyStore = historyStore,
                 recipientStore = recipientStore,
                 settingsStore = settingsStore,
+                secureSnapshotStore = secureSnapshotStore,
                 currentThemeMode = mode,
                 onThemeModeChange = {
                     settingsStore.saveThemeMode(it)
@@ -149,6 +157,7 @@ private fun DialPayApp(
     historyStore: TransactionHistoryStore,
     recipientStore: RecipientStore,
     settingsStore: SettingsStore,
+    secureSnapshotStore: SecureSnapshotStore,
     currentThemeMode: AppThemeMode,
     onThemeModeChange: (AppThemeMode) -> Unit,
 ) {
@@ -168,14 +177,40 @@ private fun DialPayApp(
     var pendingQuickTitle by rememberSaveable { mutableStateOf("") }
     var recipientNickname by rememberSaveable { mutableStateOf("") }
     var historyQuery by rememberSaveable { mutableStateOf("") }
+    var appLockEnabled by rememberSaveable { mutableStateOf(settingsStore.isAppLockEnabled()) }
+    val appLockCoordinator = remember(appLockEnabled) { AppLockCoordinator(appLockEnabled) }
+    var lockNonce by rememberSaveable { mutableStateOf(if (appLockCoordinator.isLocked) 1 else 0) }
 
     val trace = remember { mutableStateListOf<String>() }
     val historyEntries = remember { mutableStateListOf<HistoryEntry>() }
     val savedRecipients = remember { mutableStateListOf<SavedRecipient>() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(appLockEnabled) {
+        appLockCoordinator.setEnabled(appLockEnabled)
+        if (appLockEnabled) {
+            appLockCoordinator.onAppBackgrounded()
+            lockNonce += 1
+        }
+    }
+
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, appLockEnabled) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && appLockEnabled) {
+                appLockCoordinator.onAppBackgrounded()
+                lockNonce += 1
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     fun refreshHistory() {
         historyEntries.clear()
         historyEntries.addAll(historyStore.load())
+        secureSnapshotStore.saveHistorySnapshot(historyEntries.toList())
     }
 
     fun refreshRecipients() {
@@ -238,6 +273,27 @@ private fun DialPayApp(
             ussdBridge.launchDialerFallback(requestCode)
         }
         screenName = DialPayScreen.Result.name
+    }
+
+    fun unlockApp() {
+        val activity = context as? FragmentActivity
+        if (activity == null) {
+            statusMessage = "Unable to start biometric authentication"
+            screenName = DialPayScreen.Result.name
+            return
+        }
+
+        BiometricUnlocker.unlock(
+            activity = activity,
+            onSuccess = {
+                appLockCoordinator.onUnlockSuccess()
+                lockNonce += 1
+            },
+            onFailure = {
+                statusMessage = it
+                screenName = DialPayScreen.Result.name
+            }
+        )
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -355,6 +411,7 @@ private fun DialPayApp(
     fun clearLocalData() {
         historyStore.clear()
         recipientStore.clear()
+        secureSnapshotStore.clear()
         refreshHistory()
         refreshRecipients()
         statusMessage = "Local history and recipients were cleared"
@@ -371,6 +428,20 @@ private fun DialPayApp(
 
     val screen = runCatching { DialPayScreen.valueOf(screenName) }
         .getOrElse { DialPayScreen.Home }
+
+    val isLocked = appLockEnabled && appLockCoordinator.isLocked && lockNonce >= 0
+    if (isLocked) {
+        AppLockScreen(
+            onUnlock = { unlockApp() },
+            onDisableLock = {
+                appLockEnabled = false
+                settingsStore.saveAppLockEnabled(false)
+                appLockCoordinator.setEnabled(false)
+                lockNonce += 1
+            }
+        )
+        return
+    }
 
     Scaffold(
         topBar = {
@@ -529,10 +600,20 @@ private fun DialPayApp(
                 themeMode = currentThemeMode,
                 defaultMethod = runCatching { RecipientMethod.valueOf(methodName) }
                     .getOrElse { RecipientMethod.UpiId },
+                appLockEnabled = appLockEnabled,
                 onThemeModeChange = onThemeModeChange,
                 onDefaultMethodChange = {
                     methodName = it.name
                     settingsStore.saveDefaultMethod(it.name)
+                },
+                onToggleAppLock = {
+                    appLockEnabled = !appLockEnabled
+                    settingsStore.saveAppLockEnabled(appLockEnabled)
+                    appLockCoordinator.setEnabled(appLockEnabled)
+                    if (appLockEnabled) {
+                        appLockCoordinator.onAppBackgrounded()
+                    }
+                    lockNonce += 1
                 },
                 onClearLocalData = { clearLocalData() },
                 onBack = { screenName = DialPayScreen.Home.name },
@@ -683,6 +764,34 @@ private fun HomeScreen(
 }
 
 @Composable
+private fun AppLockScreen(
+    onUnlock: () -> Unit,
+    onDisableLock: () -> Unit,
+) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Card(modifier = Modifier.padding(24.dp)) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("DialPay is locked")
+                Text("Authenticate with biometrics to continue")
+                Button(onClick = onUnlock, modifier = Modifier.fillMaxWidth()) {
+                    Text("Unlock")
+                }
+                TextButton(onClick = onDisableLock) {
+                    Text("Disable lock")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun QrPayloadScreen(
     paddingValues: PaddingValues,
     payload: String,
@@ -792,8 +901,10 @@ private fun SettingsScreen(
     paddingValues: PaddingValues,
     themeMode: AppThemeMode,
     defaultMethod: RecipientMethod,
+    appLockEnabled: Boolean,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onDefaultMethodChange: (RecipientMethod) -> Unit,
+    onToggleAppLock: () -> Unit,
     onClearLocalData: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -838,6 +949,16 @@ private fun SettingsScreen(
                         onClick = { onDefaultMethodChange(RecipientMethod.MobileNumber) },
                         enabled = defaultMethod != RecipientMethod.MobileNumber,
                     ) { Text("Mobile") }
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("App lock")
+                Text(if (appLockEnabled) "Biometric lock is enabled" else "Biometric lock is disabled")
+                Button(onClick = onToggleAppLock, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (appLockEnabled) "Disable app lock" else "Enable app lock")
                 }
             }
         }

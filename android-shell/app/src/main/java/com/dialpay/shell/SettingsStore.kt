@@ -1,32 +1,106 @@
 package com.dialpay.shell
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
 
 class SettingsStore(context: Context) {
-    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
 
     fun loadThemeMode(): AppThemeMode {
-        val raw = prefs.getString(KEY_THEME_MODE, AppThemeMode.System.name)
-        return runCatching { AppThemeMode.valueOf(raw ?: AppThemeMode.System.name) }
+        val raw = runBlocking {
+            appContext.dataStore.data.map { prefs ->
+                prefs[KEY_THEME_MODE] ?: AppThemeMode.System.name
+            }.first()
+        }
+        return runCatching { AppThemeMode.valueOf(raw) }
             .getOrElse { AppThemeMode.System }
     }
 
     fun saveThemeMode(mode: AppThemeMode) {
-        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+        runBlocking {
+            appContext.dataStore.edit { prefs ->
+                prefs[KEY_THEME_MODE] = mode.name
+            }
+        }
     }
 
     fun loadDefaultMethod(): String {
-        return prefs.getString(KEY_DEFAULT_METHOD, "UpiId") ?: "UpiId"
+        return runBlocking {
+            appContext.dataStore.data.map { prefs ->
+                prefs[KEY_DEFAULT_METHOD] ?: "UpiId"
+            }.first()
+        }
     }
 
     fun saveDefaultMethod(method: String) {
-        prefs.edit().putString(KEY_DEFAULT_METHOD, method).apply()
+        runBlocking {
+            appContext.dataStore.edit { prefs ->
+                prefs[KEY_DEFAULT_METHOD] = method
+            }
+        }
+    }
+
+    fun isAppLockEnabled(): Boolean {
+        return runBlocking {
+            appContext.dataStore.data.map { prefs ->
+                prefs[KEY_APP_LOCK_ENABLED] ?: false
+            }.first()
+        }
+    }
+
+    fun saveAppLockEnabled(enabled: Boolean) {
+        runBlocking {
+            appContext.dataStore.edit { prefs ->
+                prefs[KEY_APP_LOCK_ENABLED] = enabled
+            }
+        }
+    }
+
+    fun isHistoryMigrated(): Boolean {
+        return runBlocking {
+            appContext.dataStore.data.map { prefs ->
+                prefs[KEY_HISTORY_MIGRATED] ?: false
+            }.first()
+        }
+    }
+
+    fun markHistoryMigrated() {
+        runBlocking {
+            appContext.dataStore.edit { prefs ->
+                prefs[KEY_HISTORY_MIGRATED] = true
+            }
+        }
+    }
+
+    fun isRecipientsMigrated(): Boolean {
+        return runBlocking {
+            appContext.dataStore.data.map { prefs ->
+                prefs[KEY_RECIPIENTS_MIGRATED] ?: false
+            }.first()
+        }
+    }
+
+    fun markRecipientsMigrated() {
+        runBlocking {
+            appContext.dataStore.edit { prefs ->
+                prefs[KEY_RECIPIENTS_MIGRATED] = true
+            }
+        }
     }
 
     companion object {
-        private const val PREFS_NAME = "dialpay_settings"
-        private const val KEY_THEME_MODE = "theme_mode"
-        private const val KEY_DEFAULT_METHOD = "default_method"
+        private val Context.dataStore by preferencesDataStore(name = "dialpay_settings")
+        private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        private val KEY_DEFAULT_METHOD = stringPreferencesKey("default_method")
+        private val KEY_APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
+        private val KEY_HISTORY_MIGRATED = booleanPreferencesKey("history_migrated")
+        private val KEY_RECIPIENTS_MIGRATED = booleanPreferencesKey("recipients_migrated")
     }
 }
 
