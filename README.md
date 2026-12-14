@@ -103,5 +103,5 @@ For branch and PR workflow, see `docs/GIT_FLOW.md`.
 For mandatory real SIM/device verification, see `docs/DEVICE_VALIDATION.md`.
 For USSD technical constraints and strategy, see `docs/USSD_FEASIBILITY.md`.
 
-Latest downloadable build artifacts are mirrored under `artifacts/v0.1.7/`.
+Latest downloadable build artifacts are mirrored under `artifacts/v0.1.10/`.
 
