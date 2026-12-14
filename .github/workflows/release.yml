@@ -96,7 +96,18 @@ jobs:
       - name: Build Android debug APK
         working-directory: android-shell
         shell: pwsh
-        run: .\gradlew.bat --no-daemon --stacktrace assembleDebug
+        run: |
+          $log = "gradle-assemble.log"
+          .\gradlew.bat --no-daemon --stacktrace assembleDebug *> $log
+          if ($LASTEXITCODE -ne 0) {
+            $tail = (Get-Content $log -Tail 120 -ErrorAction SilentlyContinue) -join "`n"
+            if ([string]::IsNullOrWhiteSpace($tail)) {
+              $tail = "No Gradle output captured."
+            }
+            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Host "::error title=assembleDebug failed::$escaped"
+            exit $LASTEXITCODE
+          }
 
       - name: Build Android debug AAB (non-blocking)
         continue-on-error: true
