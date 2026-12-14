@@ -90,3 +90,5 @@ For Android packaging details, see `docs/ANDROID_BUILD.md`.
 For branch and PR workflow, see `docs/GIT_FLOW.md`.
 For mandatory real SIM/device verification, see `docs/DEVICE_VALIDATION.md`.
 
+Latest downloadable build artifacts are mirrored under `artifacts/v0.1.7/`.
+
