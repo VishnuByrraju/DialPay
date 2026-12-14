@@ -235,6 +235,23 @@ class BillViewModel(
         return repository.listPaymentHistory(limit)
     }
 
+    fun exportPaymentPreviewLines(limit: Int = 60): List<String> {
+        val rows = mutableListOf("id,bill_id,bill_title,amount_paise,paid_at_ms,due_at_ms,days_late,was_recurring")
+        repository.listPaymentHistory(limit).forEach { payment ->
+            rows += listOf(
+                payment.id.toString(),
+                payment.billId.toString(),
+                csvEscape(payment.billTitle),
+                payment.amountPaise.toString(),
+                payment.paidAtMs.toString(),
+                payment.dueAtMs.toString(),
+                payment.daysLate.toString(),
+                payment.wasRecurring.toString(),
+            ).joinToString(",")
+        }
+        return rows
+    }
+
     fun paymentMonthSections(limit: Int = 200): List<BillPaymentMonthSection> {
         val payments = repository.listPaymentHistory(limit)
             .sortedByDescending { it.paidAtMs }
@@ -286,6 +303,11 @@ class BillViewModel(
     private fun monthLabel(ts: Long): String {
         val formatter = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
         return formatter.format(Date(ts))
+    }
+
+    private fun csvEscape(value: String): String {
+        val escaped = value.replace("\"", "\"\"")
+        return "\"$escaped\""
     }
 
     class Factory(

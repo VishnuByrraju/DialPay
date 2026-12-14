@@ -92,6 +92,21 @@ class HistoryDetailViewModel(
         return label
     }
 
+    fun receiptPreviewLines(): List<String> {
+        val entry = _uiState.value.entry ?: return listOf("No history selected")
+        return listOf(
+            "DialPay Receipt Preview",
+            "Transaction ID: ${entry.id}",
+            "Recipient: ${entry.recipient}",
+            "Amount Paise: ${entry.amountPaise}",
+            "State: ${entry.state.name}",
+            "Status: ${entry.statusText}",
+            "SIM: ${entry.simLabel}",
+            "Completed At Ms: ${entry.completedAtMs}",
+            "Response Summary: ${entry.responseSummary}",
+        )
+    }
+
     class Factory(
         private val repository: HistoryRepository,
     ) : ViewModelProvider.Factory {

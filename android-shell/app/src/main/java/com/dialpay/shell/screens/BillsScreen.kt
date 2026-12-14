@@ -59,6 +59,7 @@ fun BillsScreen(
     onSnooze: (BillItem) -> Unit,
     onDelete: (BillItem) -> Unit,
     onPayNow: (BillItem) -> Unit,
+    onExportPayments: () -> Unit,
     onBack: () -> Unit,
 ) {
     var monthViewEnabled by rememberSaveable { mutableStateOf(false) }
@@ -255,6 +256,10 @@ fun BillsScreen(
                     }
                 }
             }
+        }
+
+        Button(onClick = onExportPayments, modifier = Modifier.fillMaxWidth()) {
+            Text("Export paid CSV preview")
         }
 
         TextButton(onClick = onBack) { Text("Back") }

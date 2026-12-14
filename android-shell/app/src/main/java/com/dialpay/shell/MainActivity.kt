@@ -585,6 +585,20 @@ private fun DialPayApp(
         navigationViewModel.navigate(DialPayScreen.Result)
     }
 
+    fun exportBillPaymentCsvPreview() {
+        trace.clear()
+        trace += billViewModel.exportPaymentPreviewLines(limit = 80)
+        statusMessage = "Bill payments CSV generated in-app preview"
+        navigationViewModel.navigate(DialPayScreen.Result)
+    }
+
+    fun exportHistoryReceiptPreview() {
+        trace.clear()
+        trace += historyDetailViewModel.receiptPreviewLines()
+        statusMessage = "Receipt preview generated"
+        navigationViewModel.navigate(DialPayScreen.Result)
+    }
+
     fun retryFromHistory(entry: HistoryEntry) {
         sendDraftViewModel.prefillFromHistory(entry)
         navigationViewModel.navigate(DialPayScreen.Send)
@@ -757,6 +771,7 @@ private fun DialPayApp(
                         navigationViewModel.navigate(DialPayScreen.Send)
                     }
                 },
+                onExportPayments = { exportBillPaymentCsvPreview() },
                 onBack = { navigationViewModel.navigate(DialPayScreen.Home) },
             )
 
@@ -807,10 +822,19 @@ private fun DialPayApp(
 
             DialPayScreen.History -> HistoryScreen(
                 paddingValues = paddingValues,
-                entries = historyEntries,
+                entries = historyViewModel.filteredEntries(historyEntries.toList()),
                 query = historyUiState.query,
+                filterState = historyUiState.filterState,
+                minAmountInput = historyUiState.minAmountInput,
+                maxAmountInput = historyUiState.maxAmountInput,
+                lookbackDays = historyUiState.lookbackDays,
                 selectedHistoryId = historyUiState.selectedHistoryId,
                 onQueryChange = { historyViewModel.setQuery(it) },
+                onFilterStateChange = { historyViewModel.setFilterState(it) },
+                onMinAmountChange = { historyViewModel.setMinAmountInput(it) },
+                onMaxAmountChange = { historyViewModel.setMaxAmountInput(it) },
+                onLookbackDaysChange = { historyViewModel.setLookbackDays(it) },
+                onClearFilters = { historyViewModel.clearFilters() },
                 onSelectEntry = { historyViewModel.selectHistory(it) },
                 onOpenDetail = {
                     historyViewModel.selectHistory(it)
@@ -844,6 +868,7 @@ private fun DialPayApp(
                             refreshHistory()
                             retryFromHistory(detailEntry)
                         },
+                        onExportReceipt = { exportHistoryReceiptPreview() },
                         onReconcile = { state ->
                             statusMessage = historyDetailViewModel.reconcile(state)
                             refreshHistory()

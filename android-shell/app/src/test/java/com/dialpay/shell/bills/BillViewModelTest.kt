@@ -163,6 +163,29 @@ class BillViewModelTest {
         assertEquals(90_000L, sections.sumOf { it.totalPaise })
     }
 
+    @Test
+    fun exportPaymentPreviewLines_includes_csv_header_and_rows() {
+        val repo = FakeBillRepository()
+        repo.seedPayments(
+            BillPaymentRecord(
+                id = 1,
+                billId = 7,
+                billTitle = "Water",
+                amountPaise = 5_000,
+                paidAtMs = 1_000L,
+                dueAtMs = 900L,
+                daysLate = 1,
+                wasRecurring = true,
+            )
+        )
+
+        val vm = BillViewModel(repo)
+        val lines = vm.exportPaymentPreviewLines(limit = 10)
+
+        assertTrue(lines.first().contains("bill_id"))
+        assertTrue(lines.any { it.contains("\"Water\"") })
+    }
+
     private class FakeBillRepository : BillRepository {
         private val bills = mutableListOf<BillItem>()
         private val payments = mutableListOf<BillPaymentRecord>()

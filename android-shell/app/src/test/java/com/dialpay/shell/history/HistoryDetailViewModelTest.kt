@@ -59,6 +59,19 @@ class HistoryDetailViewModelTest {
         assertFalse(repo.events.any { it.type == HistoryAuditType.Note })
     }
 
+    @Test
+    fun receiptPreviewLines_returns_receipt_content() {
+        val repo = FakeHistoryRepository()
+        val vm = HistoryDetailViewModel(repo)
+
+        vm.open(1)
+        val lines = vm.receiptPreviewLines()
+
+        assertTrue(lines.first().contains("Receipt"))
+        assertTrue(lines.any { it.contains("alice@upi") })
+        assertTrue(lines.any { it.contains("State") })
+    }
+
     private class FakeHistoryRepository : HistoryRepository {
         val entries = mutableListOf(
             HistoryEntry(

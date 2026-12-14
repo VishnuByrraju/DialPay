@@ -10,14 +10,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.dialpay.shell.HistoryAuditEvent
 import com.dialpay.shell.HistoryEntry
@@ -32,25 +33,22 @@ fun HistoryScreen(
     paddingValues: PaddingValues,
     entries: List<HistoryEntry>,
     query: String,
+    filterState: TransactionState?,
+    minAmountInput: String,
+    maxAmountInput: String,
+    lookbackDays: Int?,
     selectedHistoryId: Long?,
     onQueryChange: (String) -> Unit,
+    onFilterStateChange: (TransactionState?) -> Unit,
+    onMinAmountChange: (String) -> Unit,
+    onMaxAmountChange: (String) -> Unit,
+    onLookbackDaysChange: (Int?) -> Unit,
+    onClearFilters: () -> Unit,
     onSelectEntry: (Long?) -> Unit,
     onOpenDetail: (Long) -> Unit,
     onExport: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val filteredEntries = remember(entries, query) {
-        val needle = query.trim().lowercase()
-        if (needle.isBlank()) {
-            entries
-        } else {
-            entries.filter {
-                it.recipient.lowercase().contains(needle) ||
-                    it.statusText.lowercase().contains(needle)
-            }
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -68,11 +66,64 @@ fun HistoryScreen(
             singleLine = true,
         )
 
-        if (filteredEntries.isEmpty()) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Filters")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onFilterStateChange(null) },
+                        enabled = filterState != null,
+                    ) { Text("All") }
+                    TextButton(onClick = { onFilterStateChange(TransactionState.Confirmed) }) {
+                        Text("Confirmed")
+                    }
+                    TextButton(onClick = { onFilterStateChange(TransactionState.Pending) }) {
+                        Text("Pending")
+                    }
+                    TextButton(onClick = { onFilterStateChange(TransactionState.Failed) }) {
+                        Text("Failed")
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = minAmountInput,
+                        onValueChange = onMinAmountChange,
+                        label = { Text("Min ₹") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = maxAmountInput,
+                        onValueChange = onMaxAmountChange,
+                        label = { Text("Max ₹") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onLookbackDaysChange(null) },
+                        enabled = lookbackDays != null,
+                    ) { Text("All time") }
+                    TextButton(onClick = { onLookbackDaysChange(7) }) { Text("Last 7d") }
+                    TextButton(onClick = { onLookbackDaysChange(30) }) { Text("Last 30d") }
+                    TextButton(onClick = onClearFilters) { Text("Clear") }
+                }
+            }
+        }
+
+        if (entries.isEmpty()) {
             Text("No transactions yet")
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(filteredEntries) { item ->
+                items(entries) { item ->
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("ID: ${item.id}")
@@ -132,6 +183,7 @@ fun HistoryDetailScreen(
     onNoteChange: (String) -> Unit,
     onAddNote: () -> Unit,
     onRetry: () -> Unit,
+    onExportReceipt: () -> Unit,
     onReconcile: (TransactionState) -> Unit,
     onBack: () -> Unit,
 ) {
@@ -196,6 +248,9 @@ fun HistoryDetailScreen(
                 Text("Use this to prefill a fresh send-money flow with same recipient and amount")
                 Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
                     Text("Retry this payment")
+                }
+                TextButton(onClick = onExportReceipt, modifier = Modifier.fillMaxWidth()) {
+                    Text("Receipt preview")
                 }
             }
         }

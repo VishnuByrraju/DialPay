@@ -46,6 +46,8 @@ MVP scaffold complete:
 - Feature screen modularization into dedicated Compose files (`screens/HomeScreen`, `screens/RecipientsScreen`, `screens/BillsScreen`, `screens/AnalyticsScreen`)
 - Bill payment history ledger + analytics (on-time/late counts, paid-by-month totals, recent payment timeline), stored fully local
 - Additional screen decomposition for maintainability (`screens/QrScanScreen`, `screens/SettingsScreen`, `screens/PaymentScreens`, `screens/HistoryScreens`)
+- Advanced local history filters (state, amount range, recency window) for faster offline reconciliation
+- Local receipt/export UX upgrades: receipt preview from transaction detail and bill-payment CSV preview export
 
 ## Repository layout
 
