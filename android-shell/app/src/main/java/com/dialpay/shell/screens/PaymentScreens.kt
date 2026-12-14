@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.dialpay.shell.UssdFailureReason
 import com.dialpay.shell.payment.RecipientMethod
 
 @Composable
@@ -178,8 +179,11 @@ fun ResultScreen(
     paddingValues: PaddingValues,
     message: String,
     trace: List<String>,
+    manualCode: String?,
+    showTroubleshooting: Boolean,
+    onRetryInApp: (() -> Unit)?,
+    onManual: (String) -> Unit,
     onDone: () -> Unit,
-    onManual: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -211,9 +215,31 @@ fun ResultScreen(
             }
         }
 
+        if (showTroubleshooting) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("USSD stays inside DialPay")
+                    UssdFailureReason.inAppHints().forEach { hint ->
+                        Text(hint)
+                    }
+                }
+            }
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            TextButton(onClick = onManual) { Text("Open Dialer") }
-            Button(onClick = onDone) { Text("Done") }
+            if (onRetryInApp != null) {
+                Button(onClick = onRetryInApp) { Text("Retry in-app") }
+            }
+            TextButton(onClick = onDone) { Text("Done") }
+        }
+
+        if (manualCode != null) {
+            TextButton(onClick = { onManual(manualCode) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Dial $manualCode manually")
+            }
         }
     }
 }

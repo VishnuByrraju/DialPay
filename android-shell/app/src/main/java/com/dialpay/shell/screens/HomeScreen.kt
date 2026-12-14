@@ -33,6 +33,7 @@ fun HomeScreen(
     onCheckBalance: () -> Unit,
     onMiniStatement: () -> Unit,
     onUpiPinMenu: () -> Unit,
+    onUssdConsole: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -90,6 +91,9 @@ fun HomeScreen(
         }
         Button(onClick = onHistory, modifier = Modifier.fillMaxWidth()) {
             Text("Transaction History")
+        }
+        TextButton(onClick = onUssdConsole, modifier = Modifier.fillMaxWidth()) {
+            Text("USSD Console")
         }
         TextButton(onClick = onSettings, modifier = Modifier.fillMaxWidth()) {
             Text("Settings")

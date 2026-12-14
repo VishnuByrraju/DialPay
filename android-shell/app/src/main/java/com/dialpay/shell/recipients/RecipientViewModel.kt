@@ -13,6 +13,10 @@ data class RecipientUiState(
     val recipients: List<SavedRecipient> = emptyList(),
     val activeReminders: List<PaymentReminder> = emptyList(),
     val nicknameInput: String = "",
+    val categoryInput: String = "",
+    val tagsInput: String = "",
+    val categoryFilter: String = "",
+    val tagFilter: String = "",
     val reminderNoteInput: String = "",
 )
 
@@ -43,14 +47,64 @@ class RecipientViewModel(
         _uiState.update { it.copy(reminderNoteInput = value) }
     }
 
+    fun setCategoryInput(value: String) {
+        _uiState.update { it.copy(categoryInput = value) }
+    }
+
+    fun setTagsInput(value: String) {
+        _uiState.update { it.copy(tagsInput = value) }
+    }
+
+    fun setCategoryFilter(value: String) {
+        _uiState.update { it.copy(categoryFilter = value) }
+    }
+
+    fun setTagFilter(value: String) {
+        _uiState.update { it.copy(tagFilter = value) }
+    }
+
+    fun clearRecipientFilters() {
+        _uiState.update { it.copy(categoryFilter = "", tagFilter = "") }
+    }
+
     fun saveCurrentRecipient(recipientValue: String): String {
         val cleanValue = recipientValue.trim()
         if (cleanValue.isBlank()) return "Enter recipient value to save"
 
-        repository.saveRecipient(cleanValue, _uiState.value.nicknameInput)
-        _uiState.update { it.copy(nicknameInput = "") }
+        val state = _uiState.value
+        repository.saveRecipient(
+            value = cleanValue,
+            nickname = state.nicknameInput,
+            category = state.categoryInput,
+            tags = parseTagsInput(state.tagsInput),
+        )
+        _uiState.update { it.copy(nicknameInput = "", categoryInput = "", tagsInput = "") }
         refresh()
         return "Recipient saved"
+    }
+
+    fun filteredRecipients(): List<SavedRecipient> {
+        val state = _uiState.value
+        var result = state.recipients
+        val category = state.categoryFilter.trim().lowercase()
+        if (category.isNotBlank()) {
+            result = result.filter { it.category.trim().lowercase().contains(category) }
+        }
+        val tagNeedle = state.tagFilter.trim().lowercase()
+        if (tagNeedle.isNotBlank()) {
+            result = result.filter { recipient ->
+                recipient.tags.any { tag -> tag.lowercase().contains(tagNeedle) }
+            }
+        }
+        return result
+    }
+
+    fun availableCategories(): List<String> {
+        return _uiState.value.recipients
+            .map { it.category.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
     }
 
     fun useRecipient(recipient: SavedRecipient) {
@@ -88,8 +142,25 @@ class RecipientViewModel(
     fun clearAll() {
         repository.clearReminders()
         repository.clearRecipients()
-        _uiState.update { it.copy(nicknameInput = "", reminderNoteInput = "") }
+        _uiState.update {
+            it.copy(
+                nicknameInput = "",
+                categoryInput = "",
+                tagsInput = "",
+                categoryFilter = "",
+                tagFilter = "",
+                reminderNoteInput = "",
+            )
+        }
         refresh()
+    }
+
+    private fun parseTagsInput(input: String): List<String> {
+        return input
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
     }
 
     private fun formatDue(triggerAtMs: Long): String {

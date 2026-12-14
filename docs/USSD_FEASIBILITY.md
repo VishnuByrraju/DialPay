@@ -5,9 +5,11 @@ DialPay uses public Android APIs and must respect both platform and Play policy 
 ## What is feasible today
 
 - Start a USSD request with `TelephonyManager.sendUssdRequest`.
-- Receive a success or failure callback for that request.
+- Receive a success or failure callback for that request (with a local timeout so the UI never hangs).
+- Read the network response inside the app, including the failure code when the carrier refuses the request.
 - Select SIM/subscription context on supported dual-SIM devices.
-- Fall back to the phone dialer for manual completion when automation is not possible.
+- Send any USSD code from the in-app console and keep the response in the app.
+- Offer the dialer as an optional, explicit user action only. DialPay never redirects to the dialer by itself.
 
 ## What is not guaranteed
 
@@ -18,9 +20,10 @@ DialPay uses public Android APIs and must respect both platform and Play policy 
 ## Product strategy
 
 1. Treat native USSD API as a best-effort accelerator.
-2. Keep dialer fallback as a first-class path.
-3. Show clear states: request sent, failed, manual fallback, pending verification.
-4. Never mark payment success without reliable bank confirmation.
+2. Keep every result inside the app: response text, failure code and timeout are shown in-app.
+3. Keep the dialer as an optional manual path behind a button, never as an automatic redirect.
+4. Show clear states: request sent, failed in-app, pending verification.
+5. Never mark payment success without reliable bank confirmation.
 
 ## Accessibility policy posture
 

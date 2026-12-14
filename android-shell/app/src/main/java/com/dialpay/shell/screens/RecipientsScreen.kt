@@ -30,9 +30,19 @@ fun RecipientsScreen(
     recipients: List<SavedRecipient>,
     activeReminders: List<PaymentReminder>,
     nicknameInput: String,
+    categoryInput: String,
+    tagsInput: String,
+    categoryFilter: String,
+    tagFilter: String,
+    availableCategories: List<String>,
     reminderNoteInput: String,
     recipientInput: String,
     onNicknameChange: (String) -> Unit,
+    onCategoryChange: (String) -> Unit,
+    onTagsChange: (String) -> Unit,
+    onCategoryFilterChange: (String) -> Unit,
+    onTagFilterChange: (String) -> Unit,
+    onClearFilters: () -> Unit,
     onReminderNoteChange: (String) -> Unit,
     onRecipientInputChange: (String) -> Unit,
     onSaveCurrent: () -> Unit,
@@ -67,6 +77,20 @@ fun RecipientsScreen(
             singleLine = true,
         )
         OutlinedTextField(
+            value = categoryInput,
+            onValueChange = onCategoryChange,
+            label = { Text("Category (optional)") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = tagsInput,
+            onValueChange = onTagsChange,
+            label = { Text("Tags comma-separated") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        OutlinedTextField(
             value = reminderNoteInput,
             onValueChange = onReminderNoteChange,
             label = { Text("Reminder note (optional)") },
@@ -75,6 +99,39 @@ fun RecipientsScreen(
         )
         Button(onClick = onSaveCurrent, modifier = Modifier.fillMaxWidth()) {
             Text("Save Recipient")
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Recipient filters")
+                OutlinedTextField(
+                    value = categoryFilter,
+                    onValueChange = onCategoryFilterChange,
+                    label = { Text("Filter category") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = tagFilter,
+                    onValueChange = onTagFilterChange,
+                    label = { Text("Filter tag") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                if (availableCategories.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        availableCategories.take(4).forEach { category ->
+                            TextButton(onClick = { onCategoryFilterChange(category) }) {
+                                Text(category)
+                            }
+                        }
+                        TextButton(onClick = onClearFilters) { Text("Clear") }
+                    }
+                }
+            }
         }
 
         if (activeReminders.isNotEmpty()) {
@@ -106,6 +163,12 @@ fun RecipientsScreen(
                             Text(if (item.nickname.isNotBlank()) item.nickname else item.value)
                             if (item.nickname.isNotBlank()) {
                                 Text(item.value)
+                            }
+                            if (item.category.isNotBlank()) {
+                                Text("Category: ${item.category}")
+                            }
+                            if (item.tags.isNotEmpty()) {
+                                Text("Tags: ${item.tags.joinToString(", ")}")
                             }
                             Text("Favorite: ${if (item.favorite) "Yes" else "No"}")
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

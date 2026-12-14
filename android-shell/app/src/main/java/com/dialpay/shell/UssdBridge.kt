@@ -10,6 +10,7 @@ import android.os.Looper
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 data class SimSubscription(
@@ -59,11 +60,17 @@ class UssdBridge(private val context: Context) {
     fun sendUssd(
         request: String,
         subscriptionId: Int? = null,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
         callback: (Result<String>) -> Unit,
     ) {
         val baseTelephonyManager = context.getSystemService(TelephonyManager::class.java)
         if (baseTelephonyManager == null) {
             callback(Result.failure(IllegalStateException("TelephonyManager unavailable")))
+            return
+        }
+
+        if (!canAttemptUssd()) {
+            callback(Result.failure(IllegalStateException("This device does not support USSD requests")))
             return
         }
 
@@ -74,6 +81,25 @@ class UssdBridge(private val context: Context) {
         }
 
         val mainHandler = Handler(Looper.getMainLooper())
+        val settled = AtomicBoolean(false)
+
+        fun finish(result: Result<String>) {
+            if (!settled.compareAndSet(false, true)) return
+            mainHandler.removeCallbacksAndMessages(null)
+            callback(result)
+        }
+
+        val timeout = Runnable {
+            finish(
+                Result.failure(
+                    IllegalStateException(
+                        "No USSD response after ${timeoutMs / 1000}s. The carrier may not answer app initiated USSD for this code."
+                    )
+                )
+            )
+        }
+        mainHandler.postDelayed(timeout, timeoutMs)
+
         try {
             telephonyManager.sendUssdRequest(
                 request,
@@ -83,7 +109,7 @@ class UssdBridge(private val context: Context) {
                         request: String,
                         response: CharSequence
                     ) {
-                        callback(Result.success(response.toString()))
+                        finish(Result.success(response.toString()))
                     }
 
                     override fun onReceiveUssdResponseFailed(
@@ -91,17 +117,13 @@ class UssdBridge(private val context: Context) {
                         request: String,
                         failureCode: Int
                     ) {
-                        callback(
-                            Result.failure(
-                                IllegalStateException("USSD failed with code $failureCode")
-                            )
-                        )
+                        finish(Result.failure(IllegalStateException(UssdFailureReason.describe(failureCode))))
                     }
                 },
                 mainHandler
             )
         } catch (error: Throwable) {
-            callback(Result.failure(error))
+            finish(Result.failure(error))
         }
     }
 
@@ -113,13 +135,21 @@ class UssdBridge(private val context: Context) {
         }
     }
 
-    fun launchDialerFallback(request: String) {
+    /**
+     * Opens the system dialer. Only ever called from an explicit user tap: DialPay never
+     * redirects to the dialer on its own after a failed in-app USSD request.
+     */
+    fun launchDialerFallback(request: String): Boolean {
         val encoded = Uri.encode(request)
         val intent = Intent(Intent.ACTION_DIAL).apply {
             data = Uri.parse("tel:$encoded")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        return runCatching { context.startActivity(intent) }.isSuccess
+    }
+
+    companion object {
+        const val DEFAULT_TIMEOUT_MS: Long = 45_000L
     }
 }
 

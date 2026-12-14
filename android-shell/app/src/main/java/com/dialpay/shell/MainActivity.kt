@@ -59,6 +59,7 @@ import com.dialpay.shell.bills.BillRepository
 import com.dialpay.shell.bills.BillStore
 import com.dialpay.shell.bills.BillViewModel
 import com.dialpay.shell.bills.LocalBillRepository
+import com.dialpay.shell.console.UssdConsoleViewModel
 import com.dialpay.shell.history.HistoryDetailViewModel
 import com.dialpay.shell.history.HistoryViewModel
 import com.dialpay.shell.history.LocalHistoryRepository
@@ -91,6 +92,7 @@ import com.dialpay.shell.screens.RecipientsScreen
 import com.dialpay.shell.screens.ResultScreen
 import com.dialpay.shell.screens.SendScreen
 import com.dialpay.shell.screens.SettingsScreen
+import com.dialpay.shell.screens.UssdConsoleScreen
 import kotlinx.coroutines.launch
 
 enum class DialPayScreen {
@@ -106,6 +108,7 @@ enum class DialPayScreen {
     History,
     HistoryDetail,
     Settings,
+    UssdConsole,
 }
 
 class MainActivity : FragmentActivity() {
@@ -218,6 +221,9 @@ private fun DialPayApp(
     val scope = rememberCoroutineScope()
 
     var statusMessage by rememberSaveable { mutableStateOf("Ready") }
+    var manualCodeForResult by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastResultCameFromSend by rememberSaveable { mutableStateOf(false) }
+    var sendResultFailed by rememberSaveable { mutableStateOf(false) }
 
     val settingsRepository = remember { LocalSettingsRepository(settingsStore) }
     val sendDraftRepository = remember { LocalSendDraftRepository(settingsStore) }
@@ -267,6 +273,11 @@ private fun DialPayApp(
     val paymentViewModel: PaymentViewModel = viewModel(
         factory = PaymentViewModel.Factory(ussdRepository, paymentFlowRunner)
     )
+    val ussdConsoleViewModel: UssdConsoleViewModel = viewModel(
+        factory = UssdConsoleViewModel.Factory { request, subscriptionId ->
+            ussdRepository.sendUssd(request, subscriptionId)
+        }
+    )
     val analyticsRepository = remember {
         LocalAnalyticsRepository(historyRepository, billRepository)
     }
@@ -279,6 +290,7 @@ private fun DialPayApp(
     val paymentUiState by paymentViewModel.uiState.collectAsState()
     val billUiState by billViewModel.uiState.collectAsState()
     val analyticsUiState by analyticsViewModel.uiState.collectAsState()
+    val ussdConsoleUiState by ussdConsoleViewModel.uiState.collectAsState()
 
     LaunchedEffect(appLockEnabled) {
         appLockCoordinator.setEnabled(appLockEnabled)
@@ -350,6 +362,9 @@ private fun DialPayApp(
         trace.clear()
         trace.addAll(runResult.trace)
         statusMessage = runResult.message
+        manualCodeForResult = runResult.manualCode
+        lastResultCameFromSend = true
+        sendResultFailed = !runResult.success
 
         val insertedHistoryId = historyRepository.add(
             HistoryEntry(
@@ -386,6 +401,9 @@ private fun DialPayApp(
         trace.clear()
         trace.addAll(result.trace)
         statusMessage = result.message
+        manualCodeForResult = result.manualCode
+        lastResultCameFromSend = false
+        sendResultFailed = !result.success
         navigationViewModel.navigate(DialPayScreen.Result)
     }
 
@@ -671,7 +689,8 @@ private fun DialPayApp(
                         title = "UPI PIN",
                         requestCode = "*99*7#"
                     )
-                }
+                },
+                onUssdConsole = { navigationViewModel.navigate(DialPayScreen.UssdConsole) }
             )
 
             DialPayScreen.Qr -> QrScanScreen(
@@ -689,12 +708,22 @@ private fun DialPayApp(
 
             DialPayScreen.Recipients -> RecipientsScreen(
                 paddingValues = paddingValues,
-                recipients = recipientUiState.recipients,
+                recipients = recipientViewModel.filteredRecipients(),
                 activeReminders = recipientUiState.activeReminders,
                 nicknameInput = recipientUiState.nicknameInput,
+                categoryInput = recipientUiState.categoryInput,
+                tagsInput = recipientUiState.tagsInput,
+                categoryFilter = recipientUiState.categoryFilter,
+                tagFilter = recipientUiState.tagFilter,
+                availableCategories = recipientViewModel.availableCategories(),
                 reminderNoteInput = recipientUiState.reminderNoteInput,
                 recipientInput = sendDraftUiState.recipient,
                 onNicknameChange = { recipientViewModel.setNicknameInput(it) },
+                onCategoryChange = { recipientViewModel.setCategoryInput(it) },
+                onTagsChange = { recipientViewModel.setTagsInput(it) },
+                onCategoryFilterChange = { recipientViewModel.setCategoryFilter(it) },
+                onTagFilterChange = { recipientViewModel.setTagFilter(it) },
+                onClearFilters = { recipientViewModel.clearRecipientFilters() },
                 onReminderNoteChange = { recipientViewModel.setReminderNoteInput(it) },
                 onRecipientInputChange = { sendDraftViewModel.setRecipient(it) },
                 onSaveCurrent = {
@@ -816,8 +845,45 @@ private fun DialPayApp(
                 paddingValues = paddingValues,
                 message = statusMessage,
                 trace = trace,
-                onDone = { navigationViewModel.navigate(DialPayScreen.Home) },
-                onManual = { ussdBridge.launchDialerFallback("*99#") }
+                manualCode = manualCodeForResult,
+                showTroubleshooting = sendResultFailed && manualCodeForResult != null,
+                onRetryInApp = if (lastResultCameFromSend && sendResultFailed) {
+                    {
+                        navigationViewModel.navigate(DialPayScreen.Processing)
+                        scope.launch { executePaymentFlow() }
+                    }
+                } else {
+                    null
+                },
+                onManual = { code -> ussdBridge.launchDialerFallback(code) },
+                onDone = {
+                    manualCodeForResult = null
+                    sendResultFailed = false
+                    navigationViewModel.navigate(DialPayScreen.Home)
+                }
+            )
+
+            DialPayScreen.UssdConsole -> UssdConsoleScreen(
+                paddingValues = paddingValues,
+                state = ussdConsoleUiState,
+                onRequestChange = { ussdConsoleViewModel.setRequestInput(it) },
+                onSend = {
+                    scope.launch {
+                        ussdConsoleViewModel.send(
+                            subscriptionId = resolveSubscriptionForRequest(
+                                preferredSubscriptionId,
+                                simSubscriptions,
+                            )
+                        )
+                    }
+                },
+                onClear = { ussdConsoleViewModel.clearHistory() },
+                onOpenDialer = { code ->
+                    if (code.isNotBlank()) {
+                        ussdBridge.launchDialerFallback(code)
+                    }
+                },
+                onBack = { navigationViewModel.navigate(DialPayScreen.Home) }
             )
 
             DialPayScreen.History -> HistoryScreen(
@@ -914,6 +980,7 @@ private fun DialPayApp(
                     lockNonce += 1
                 },
                 onClearLocalData = { clearLocalData() },
+                onOpenUssdConsole = { navigationViewModel.navigate(DialPayScreen.UssdConsole) },
                 onBack = { navigationViewModel.navigate(DialPayScreen.Home) },
             )
         }

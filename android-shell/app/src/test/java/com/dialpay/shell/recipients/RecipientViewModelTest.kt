@@ -44,6 +44,27 @@ class RecipientViewModelTest {
         assertTrue(vm.uiState.value.activeReminders.isEmpty())
     }
 
+    @Test
+    fun filteredRecipients_applies_category_and_tag_filters() {
+        val repo = FakeRecipientRepository()
+        repo.recipients += SavedRecipient(
+            value = "gym-owner@upi",
+            nickname = "Gym Owner",
+            favorite = false,
+            lastUsedMs = 120L,
+            category = "Fitness",
+            tags = listOf("trainer", "monthly"),
+        )
+        val vm = RecipientViewModel(repo)
+
+        vm.setCategoryFilter("fit")
+        vm.setTagFilter("trainer")
+        val filtered = vm.filteredRecipients()
+
+        assertEquals(1, filtered.size)
+        assertEquals("gym-owner@upi", filtered.first().value)
+    }
+
     private class FakeRecipientRepository : RecipientRepository {
         val recipients = mutableListOf(
             SavedRecipient(
@@ -59,12 +80,14 @@ class RecipientViewModelTest {
 
         override fun listRecipients(): List<SavedRecipient> = recipients.toList()
 
-        override fun saveRecipient(value: String, nickname: String) {
+        override fun saveRecipient(value: String, nickname: String, category: String, tags: List<String>) {
             recipients += SavedRecipient(
                 value = value,
                 nickname = nickname,
                 favorite = false,
                 lastUsedMs = 200L,
+                category = category,
+                tags = tags,
             )
         }
 

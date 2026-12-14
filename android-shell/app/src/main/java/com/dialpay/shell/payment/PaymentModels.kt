@@ -23,5 +23,7 @@ data class UssdRunResult(
     val historyStatus: String,
     val responseSummary: String,
     val trace: List<String>,
+    /** Code the user may choose to dial by hand. Never dialed automatically. */
+    val manualCode: String? = null,
 )
 

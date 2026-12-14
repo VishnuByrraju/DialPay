@@ -32,6 +32,8 @@ data class RecipientEntity(
     val nickname: String,
     val favorite: Boolean,
     val lastUsedMs: Long,
+    val category: String,
+    val tagsCsv: String,
 )
 
 @Entity(
@@ -223,7 +225,7 @@ interface BillPaymentDao {
         BillEntity::class,
         BillPaymentEventEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = false,
 )
 abstract class DialPayDatabase : RoomDatabase() {
@@ -251,6 +253,7 @@ abstract class DialPayDatabase : RoomDatabase() {
                     MIGRATION_4_5,
                     MIGRATION_5_6,
                     MIGRATION_6_7,
+                    MIGRATION_7_8,
                 )
                     .build().also { INSTANCE = it }
             }
@@ -350,6 +353,19 @@ abstract class DialPayDatabase : RoomDatabase() {
                 db.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_bill_payment_events_paidAtMs " +
                         "ON bill_payment_events(paidAtMs)"
+                )
+            }
+        }
+
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE saved_recipients " +
+                        "ADD COLUMN category TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE saved_recipients " +
+                        "ADD COLUMN tagsCsv TEXT NOT NULL DEFAULT ''"
                 )
             }
         }

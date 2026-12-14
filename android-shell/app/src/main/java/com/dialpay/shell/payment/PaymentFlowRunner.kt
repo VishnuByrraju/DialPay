@@ -2,6 +2,7 @@ package com.dialpay.shell.payment
 
 import com.dialpay.shell.RustBridge
 import com.dialpay.shell.TransactionOutcomeClassifier
+import com.dialpay.shell.TransactionState
 import com.dialpay.shell.summarizeTraceResponses
 
 class PaymentFlowRunner(
@@ -71,21 +72,27 @@ class PaymentFlowRunner(
                 trace = trace,
             )
         } catch (error: Throwable) {
-            trace += "Auto-flow failed: ${error.message ?: "unknown error"}"
-            trace += "Opened dialer fallback for manual completion"
-            ussdRepository.launchDialerFallback("*99#")
+            val reason = error.message ?: "unknown error"
+            trace += "In-app USSD flow failed: $reason"
+            trace += "No dialer was opened. The result stays inside DialPay."
             val classification = TransactionOutcomeClassifier.classify(
                 trace = trace,
                 flowCompleted = false,
-                usedManualFallback = true,
+                usedManualFallback = false,
             )
+            val historyState = if (classification.state == TransactionState.Unknown) {
+                TransactionState.Attempted
+            } else {
+                classification.state
+            }
             UssdRunResult(
                 success = false,
-                message = "Automatic USSD control failed. Continue manually in dialer.",
-                historyState = classification.state,
-                historyStatus = classification.label,
+                message = "USSD failed inside the app: $reason",
+                historyState = historyState,
+                historyStatus = "USSD failed in-app: $reason",
                 responseSummary = summarizeTraceResponses(trace),
                 trace = trace,
+                manualCode = MANUAL_SEND_MONEY_CODE,
             )
         }
     }
@@ -109,25 +116,31 @@ class PaymentFlowRunner(
                 UssdRunResult(
                     success = true,
                     message = "$title response received",
-                    historyState = com.dialpay.shell.TransactionState.Unknown,
+                    historyState = TransactionState.Unknown,
                     historyStatus = "$title response received",
                     responseSummary = summarizeTraceResponses(trace),
                     trace = trace,
                 )
             },
             onFailure = {
-                trace += "USSD failed: ${it.message ?: "unknown error"}"
-                ussdRepository.launchDialerFallback(requestCode)
+                val reason = it.message ?: "unknown error"
+                trace += "USSD failed: $reason"
+                trace += "No dialer was opened. The result stays inside DialPay."
                 UssdRunResult(
                     success = false,
-                    message = "$title failed. Opened dialer fallback.",
-                    historyState = com.dialpay.shell.TransactionState.Attempted,
-                    historyStatus = "$title manual fallback",
+                    message = "$title failed inside the app: $reason",
+                    historyState = TransactionState.Attempted,
+                    historyStatus = "$title failed in-app",
                     responseSummary = summarizeTraceResponses(trace),
                     trace = trace,
+                    manualCode = requestCode,
                 )
             }
         )
+    }
+
+    companion object {
+        const val MANUAL_SEND_MONEY_CODE: String = "*99#"
     }
 }
 

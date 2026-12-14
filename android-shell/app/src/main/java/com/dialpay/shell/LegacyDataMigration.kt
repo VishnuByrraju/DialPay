@@ -93,6 +93,8 @@ internal object LegacyDataMigration {
                             nickname = it.nickname,
                             favorite = it.favorite,
                             lastUsedMs = it.lastUsedMs,
+                            category = it.category,
+                            tagsCsv = it.tags.joinToString(","),
                         )
                     }
                 )

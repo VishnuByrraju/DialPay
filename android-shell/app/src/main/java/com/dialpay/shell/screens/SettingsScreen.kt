@@ -34,6 +34,7 @@ fun SettingsScreen(
     onRefreshSimOptions: () -> Unit,
     onToggleAppLock: () -> Unit,
     onClearLocalData: () -> Unit,
+    onOpenUssdConsole: () -> Unit,
     onBack: () -> Unit,
 ) {
     Column(
@@ -121,6 +122,16 @@ fun SettingsScreen(
                     TextButton(onClick = onRefreshSimOptions, modifier = Modifier.fillMaxWidth()) {
                         Text("Refresh SIM list")
                     }
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("USSD troubleshooting")
+                Text("Requests run inside DialPay. If a carrier refuses app initiated USSD, the console shows the exact response.")
+                Button(onClick = onOpenUssdConsole, modifier = Modifier.fillMaxWidth()) {
+                    Text("Open USSD console")
                 }
             }
         }

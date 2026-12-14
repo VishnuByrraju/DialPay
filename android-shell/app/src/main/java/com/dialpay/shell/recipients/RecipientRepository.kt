@@ -9,7 +9,7 @@ import com.dialpay.shell.reminders.ReminderStore
 
 interface RecipientRepository {
     fun listRecipients(): List<SavedRecipient>
-    fun saveRecipient(value: String, nickname: String)
+    fun saveRecipient(value: String, nickname: String, category: String, tags: List<String>)
     fun toggleFavorite(value: String)
     fun deleteRecipient(value: String)
     fun touch(value: String)
@@ -33,8 +33,13 @@ class LocalRecipientRepository(
 ) : RecipientRepository {
     override fun listRecipients(): List<SavedRecipient> = recipientStore.load()
 
-    override fun saveRecipient(value: String, nickname: String) {
-        recipientStore.upsert(value = value, nickname = nickname)
+    override fun saveRecipient(value: String, nickname: String, category: String, tags: List<String>) {
+        recipientStore.upsert(
+            value = value,
+            nickname = nickname,
+            category = category,
+            tags = tags,
+        )
     }
 
     override fun toggleFavorite(value: String) {

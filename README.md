@@ -20,7 +20,7 @@ MVP scaffold complete:
 - CI + release workflows
 - Compose Android app with multi-screen payment flow
 - Gradle wrapper included for reproducible Android builds
-- Native USSD quick actions for balance, mini statement and UPI PIN menu with dialer fallback
+- Native USSD quick actions for balance, mini statement and UPI PIN menu, answered inside the app (dialer is opt-in only)
 - Payment execution stores local attempt status as pending/manual fallback unless explicitly confirmed
 - Theme modes (system/light/dark), local settings persistence and default method selection
 - Local UPI QR payload parsing, saved recipients and CSV export preview for history
@@ -48,6 +48,9 @@ MVP scaffold complete:
 - Additional screen decomposition for maintainability (`screens/QrScanScreen`, `screens/SettingsScreen`, `screens/PaymentScreens`, `screens/HistoryScreens`)
 - Advanced local history filters (state, amount range, recency window) for faster offline reconciliation
 - Local receipt/export UX upgrades: receipt preview from transaction detail and bill-payment CSV preview export
+- In-app USSD console: send any code through the SIM, read the raw network response, no dialer redirect
+- USSD failure transparency: carrier failure codes (-1, -2) and request timeouts explained in the result screen
+- Recipient categories and free-form tags with local filtering, stored in the local Room database (schema v8)
 
 ## Repository layout
 
@@ -94,8 +97,10 @@ The resulting JNI libraries are versioned in `android-shell/app/src/main/jniLibs
 
 The app uses Android public telephony API to trigger USSD:
 
-- `TelephonyManager.sendUssdRequest()` for supported flows
-- Fallback to dialer intent for manual interaction
+- `TelephonyManager.sendUssdRequest()` for supported flows, responses rendered in the app
+- A local 45 s timeout so a silent carrier cannot leave the UI stuck on "Processing"
+- Explicit failure codes shown in-app (`-1` network rejection, `-2` service unavailable)
+- The dialer intent is only fired from a button the user taps; a failed USSD request never opens it
 
 The Kotlin shell is intentionally small and keeps product logic in Rust.
 

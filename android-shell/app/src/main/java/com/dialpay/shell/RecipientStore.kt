@@ -8,6 +8,8 @@ data class SavedRecipient(
     val nickname: String,
     val favorite: Boolean,
     val lastUsedMs: Long,
+    val category: String = "",
+    val tags: List<String> = emptyList(),
 )
 
 class RecipientStore(
@@ -32,12 +34,20 @@ class RecipientStore(
                     nickname = it.nickname,
                     favorite = it.favorite,
                     lastUsedMs = it.lastUsedMs,
+                    category = it.category,
+                    tags = parseTagsCsv(it.tagsCsv),
                 )
             }
         }
     }
 
-    fun upsert(value: String, nickname: String = "", favorite: Boolean = false) {
+    fun upsert(
+        value: String,
+        nickname: String = "",
+        favorite: Boolean = false,
+        category: String? = null,
+        tags: List<String>? = null,
+    ) {
         val cleanValue = value.trim()
         if (cleanValue.isEmpty()) return
 
@@ -50,6 +60,8 @@ class RecipientStore(
                     nickname = if (nickname.isNotBlank()) nickname.trim() else existing.nickname,
                     favorite = favorite || existing.favorite,
                     lastUsedMs = now,
+                    category = if (category != null) category.trim() else existing.category,
+                    tagsCsv = if (tags != null) joinTagsCsv(tags) else existing.tagsCsv,
                 )
             } else {
                 RecipientEntity(
@@ -57,6 +69,8 @@ class RecipientStore(
                     nickname = nickname.trim(),
                     favorite = favorite,
                     lastUsedMs = now,
+                    category = category?.trim().orEmpty(),
+                    tagsCsv = joinTagsCsv(tags.orEmpty()),
                 )
             }
             recipientDao.upsert(updated)
@@ -91,6 +105,23 @@ class RecipientStore(
         runBlocking {
             recipientDao.clear()
         }
+    }
+
+    private fun parseTagsCsv(raw: String): List<String> {
+        if (raw.isBlank()) return emptyList()
+        return raw
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+
+    private fun joinTagsCsv(tags: List<String>): String {
+        return tags
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(",")
     }
 }
 
