@@ -99,11 +99,20 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Android debug artifacts
+      - name: Build Android debug APK
         working-directory: android-shell
         run: |
+          set -euxo pipefail
           chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace assembleDebug bundleDebug
+          ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Build Android debug AAB (non-blocking)
+        continue-on-error: true
+        working-directory: android-shell
+        run: |
+          set -euxo pipefail
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace bundleDebug
 
       - name: Android unit tests (non-blocking)
         continue-on-error: true

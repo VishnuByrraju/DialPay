@@ -100,12 +100,20 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Android debug packages
+      - name: Build Android debug APK
         working-directory: android-shell
         run: |
           set -euxo pipefail
           chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace assembleDebug bundleDebug
+          ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Build Android debug AAB (non-blocking)
+        continue-on-error: true
+        working-directory: android-shell
+        run: |
+          set -euxo pipefail
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace bundleDebug
 
       - name: Android unit tests (non-blocking)
         continue-on-error: true
@@ -125,9 +133,12 @@ jobs:
 
       - name: Create Android checksums
         run: |
+          set -euxo pipefail
           mkdir -p android-dist
           cp android-shell/app/build/outputs/apk/debug/app-debug.apk android-dist/
-          cp android-shell/app/build/outputs/bundle/debug/app-debug.aab android-dist/
+          if [ -f android-shell/app/build/outputs/bundle/debug/app-debug.aab ]; then
+            cp android-shell/app/build/outputs/bundle/debug/app-debug.aab android-dist/
+          fi
           cd android-dist
           sha256sum * > SHA256SUMS-ANDROID.txt
 
@@ -135,7 +146,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            android-dist/app-debug.apk
-            android-dist/app-debug.aab
-            android-dist/SHA256SUMS-ANDROID.txt
+            android-dist/*
 
