@@ -2,8 +2,16 @@ package com.dialpay.shell
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.graphics.Color
+
+enum class AppThemeMode {
+    System,
+    Light,
+    Dark,
+}
 
 private val DialPayColorScheme = darkColorScheme(
     primary = Color(0xFF2CEAA3),
@@ -17,10 +25,31 @@ private val DialPayColorScheme = darkColorScheme(
     error = Color(0xFFFF7A7A)
 )
 
+private val DialPayLightColorScheme = lightColorScheme(
+    primary = Color(0xFF006B4B),
+    onPrimary = Color(0xFFFFFFFF),
+    secondary = Color(0xFF005E8E),
+    onSecondary = Color(0xFFFFFFFF),
+    background = Color(0xFFF7F9FC),
+    onBackground = Color(0xFF10131A),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF10131A),
+    error = Color(0xFFB3261E)
+)
+
 @Composable
-fun DialPayTheme(content: @Composable () -> Unit) {
+fun DialPayTheme(
+    mode: AppThemeMode = AppThemeMode.System,
+    content: @Composable () -> Unit,
+) {
+    val dark = when (mode) {
+        AppThemeMode.System -> isSystemInDarkTheme()
+        AppThemeMode.Light -> false
+        AppThemeMode.Dark -> true
+    }
+
     MaterialTheme(
-        colorScheme = DialPayColorScheme,
+        colorScheme = if (dark) DialPayColorScheme else DialPayLightColorScheme,
         content = content
     )
 }

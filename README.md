@@ -22,6 +22,8 @@ MVP scaffold complete:
 - Gradle wrapper included for reproducible Android builds
 - Native USSD quick actions for balance, mini statement and UPI PIN menu with dialer fallback
 - Payment execution stores local attempt status as pending/manual fallback unless explicitly confirmed
+- Theme modes (system/light/dark), local settings persistence and default method selection
+- Local UPI QR payload parsing, saved recipients and CSV export preview for history
 
 ## Repository layout
 

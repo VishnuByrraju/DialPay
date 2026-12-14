@@ -55,10 +55,13 @@ import java.util.Locale
 private enum class DialPayScreen {
     Home,
     Send,
+    Qr,
+    Recipients,
     Confirm,
     Processing,
     Result,
     History,
+    Settings,
 }
 
 private enum class RecipientMethod {
@@ -77,23 +80,25 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var ussdBridge: UssdBridge
     private lateinit var historyStore: TransactionHistoryStore
+    private lateinit var recipientStore: RecipientStore
+    private lateinit var settingsStore: SettingsStore
     private val rustEngine: RustBridge by lazy { RustBridge.createDefault() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ussdBridge = UssdBridge(this)
         historyStore = TransactionHistoryStore(this)
+        recipientStore = RecipientStore(this)
+        settingsStore = SettingsStore(this)
 
         setContent {
-            DialPayTheme {
-                Surface {
-                    DialPayApp(
-                        ussdBridge = ussdBridge,
-                        rustEngine = rustEngine,
-                        historyStore = historyStore
-                    )
-                }
-            }
+            DialPayRoot(
+                ussdBridge = ussdBridge,
+                rustEngine = rustEngine,
+                historyStore = historyStore,
+                recipientStore = recipientStore,
+                settingsStore = settingsStore,
+            )
         }
     }
 
@@ -103,12 +108,49 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@Composable
+private fun DialPayRoot(
+    ussdBridge: UssdBridge,
+    rustEngine: RustBridge,
+    historyStore: TransactionHistoryStore,
+    recipientStore: RecipientStore,
+    settingsStore: SettingsStore,
+) {
+    var themeMode by rememberSaveable {
+        mutableStateOf(settingsStore.loadThemeMode().name)
+    }
+
+    val mode = runCatching { AppThemeMode.valueOf(themeMode) }
+        .getOrElse { AppThemeMode.System }
+
+    DialPayTheme(mode = mode) {
+        Surface {
+            DialPayApp(
+                ussdBridge = ussdBridge,
+                rustEngine = rustEngine,
+                historyStore = historyStore,
+                recipientStore = recipientStore,
+                settingsStore = settingsStore,
+                currentThemeMode = mode,
+                onThemeModeChange = {
+                    settingsStore.saveThemeMode(it)
+                    themeMode = it.name
+                },
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DialPayApp(
     ussdBridge: UssdBridge,
     rustEngine: RustBridge,
     historyStore: TransactionHistoryStore,
+    recipientStore: RecipientStore,
+    settingsStore: SettingsStore,
+    currentThemeMode: AppThemeMode,
+    onThemeModeChange: (AppThemeMode) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -117,23 +159,32 @@ private fun DialPayApp(
     var recipient by rememberSaveable { mutableStateOf("") }
     var amount by rememberSaveable { mutableStateOf("") }
     var note by rememberSaveable { mutableStateOf("") }
+    var qrPayload by rememberSaveable { mutableStateOf("") }
     var pin by rememberSaveable { mutableStateOf("") }
-    var methodName by rememberSaveable { mutableStateOf(RecipientMethod.UpiId.name) }
+    var methodName by rememberSaveable { mutableStateOf(settingsStore.loadDefaultMethod()) }
     var statusMessage by rememberSaveable { mutableStateOf("Ready") }
     var pendingExecution by rememberSaveable { mutableStateOf(false) }
     var pendingQuickCode by rememberSaveable { mutableStateOf("") }
     var pendingQuickTitle by rememberSaveable { mutableStateOf("") }
+    var recipientNickname by rememberSaveable { mutableStateOf("") }
 
     val trace = remember { mutableStateListOf<String>() }
     val historyEntries = remember { mutableStateListOf<HistoryEntry>() }
+    val savedRecipients = remember { mutableStateListOf<SavedRecipient>() }
 
     fun refreshHistory() {
         historyEntries.clear()
         historyEntries.addAll(historyStore.load())
     }
 
+    fun refreshRecipients() {
+        savedRecipients.clear()
+        savedRecipients.addAll(recipientStore.load())
+    }
+
     LaunchedEffect(Unit) {
         refreshHistory()
+        refreshRecipients()
     }
 
     suspend fun executePaymentFlow() {
@@ -162,7 +213,9 @@ private fun DialPayApp(
                 statusText = runResult.historyStatus,
             )
         )
+        recipientStore.touch(recipient.trim())
         refreshHistory()
+        refreshRecipients()
 
         if (runResult.success) {
             pin = ""
@@ -274,6 +327,47 @@ private fun DialPayApp(
         scope.launch { executePaymentFlow() }
     }
 
+    fun applyQrPayload() {
+        val parsed = UpiQrParser.parse(qrPayload)
+        parsed.onSuccess {
+            methodName = RecipientMethod.UpiId.name
+            settingsStore.saveDefaultMethod(methodName)
+            recipient = it.payeeAddress
+            if (it.amount.isNotEmpty()) {
+                amount = it.amount
+            }
+            if (it.note.isNotEmpty()) {
+                note = it.note
+            }
+            statusMessage = if (it.payeeName.isNotEmpty()) {
+                "QR parsed for ${it.payeeName}"
+            } else {
+                "QR parsed"
+            }
+            screenName = DialPayScreen.Confirm.name
+        }.onFailure {
+            statusMessage = it.message ?: "Invalid QR payload"
+            screenName = DialPayScreen.Result.name
+        }
+    }
+
+    fun clearLocalData() {
+        historyStore.clear()
+        recipientStore.clear()
+        refreshHistory()
+        refreshRecipients()
+        statusMessage = "Local history and recipients were cleared"
+        screenName = DialPayScreen.Result.name
+    }
+
+    fun exportHistoryCsv() {
+        val csv = historyStore.toCsv()
+        trace.clear()
+        trace += csv.lines().take(40)
+        statusMessage = "History CSV generated in-app preview"
+        screenName = DialPayScreen.Result.name
+    }
+
     val screen = runCatching { DialPayScreen.valueOf(screenName) }
         .getOrElse { DialPayScreen.Home }
 
@@ -294,8 +388,13 @@ private fun DialPayApp(
         when (screen) {
             DialPayScreen.Home -> HomeScreen(
                 paddingValues = paddingValues,
+                ussdAvailable = ussdBridge.canAttemptUssd(),
+                callPermissionGranted = hasCallPermission(context),
                 onSendMoney = { screenName = DialPayScreen.Send.name },
+                onScanQr = { screenName = DialPayScreen.Qr.name },
+                onRecipients = { screenName = DialPayScreen.Recipients.name },
                 onHistory = { screenName = DialPayScreen.History.name },
+                onSettings = { screenName = DialPayScreen.Settings.name },
                 onCheckBalance = {
                     startQuickUssd(
                         title = "Balance check",
@@ -316,6 +415,53 @@ private fun DialPayApp(
                 }
             )
 
+            DialPayScreen.Qr -> QrPayloadScreen(
+                paddingValues = paddingValues,
+                payload = qrPayload,
+                onPayloadChange = { qrPayload = it },
+                onBack = { screenName = DialPayScreen.Home.name },
+                onApply = { applyQrPayload() },
+            )
+
+            DialPayScreen.Recipients -> RecipientsScreen(
+                paddingValues = paddingValues,
+                recipients = savedRecipients,
+                nicknameInput = recipientNickname,
+                recipientInput = recipient,
+                onNicknameChange = { recipientNickname = it },
+                onRecipientInputChange = { recipient = it },
+                onSaveCurrent = {
+                    val clean = recipient.trim()
+                    if (clean.isBlank()) {
+                        statusMessage = "Enter recipient value to save"
+                        screenName = DialPayScreen.Result.name
+                    } else {
+                        recipientStore.upsert(clean, recipientNickname)
+                        recipientNickname = ""
+                        refreshRecipients()
+                    }
+                },
+                onUseRecipient = {
+                    recipient = it.value
+                    methodName = if (InputValidation.isVpa(it.value)) {
+                        RecipientMethod.UpiId.name
+                    } else {
+                        RecipientMethod.MobileNumber.name
+                    }
+                    settingsStore.saveDefaultMethod(methodName)
+                    screenName = DialPayScreen.Send.name
+                },
+                onToggleFavorite = {
+                    recipientStore.toggleFavorite(it.value)
+                    refreshRecipients()
+                },
+                onDelete = {
+                    recipientStore.delete(it.value)
+                    refreshRecipients()
+                },
+                onBack = { screenName = DialPayScreen.Home.name },
+            )
+
             DialPayScreen.Send -> SendScreen(
                 paddingValues = paddingValues,
                 method = runCatching { RecipientMethod.valueOf(methodName) }
@@ -324,7 +470,10 @@ private fun DialPayApp(
                 amount = amount,
                 note = note,
                 pin = pin,
-                onMethodChange = { methodName = it.name },
+                onMethodChange = {
+                    methodName = it.name
+                    settingsStore.saveDefaultMethod(it.name)
+                },
                 onRecipientChange = { recipient = it },
                 onAmountChange = { amount = it },
                 onNoteChange = { note = it },
@@ -357,7 +506,22 @@ private fun DialPayApp(
             DialPayScreen.History -> HistoryScreen(
                 paddingValues = paddingValues,
                 entries = historyEntries,
+                onExport = { exportHistoryCsv() },
                 onBack = { screenName = DialPayScreen.Home.name }
+            )
+
+            DialPayScreen.Settings -> SettingsScreen(
+                paddingValues = paddingValues,
+                themeMode = currentThemeMode,
+                defaultMethod = runCatching { RecipientMethod.valueOf(methodName) }
+                    .getOrElse { RecipientMethod.UpiId },
+                onThemeModeChange = onThemeModeChange,
+                onDefaultMethodChange = {
+                    methodName = it.name
+                    settingsStore.saveDefaultMethod(it.name)
+                },
+                onClearLocalData = { clearLocalData() },
+                onBack = { screenName = DialPayScreen.Home.name },
             )
         }
     }
@@ -435,8 +599,13 @@ private suspend fun runSendMoneyFlow(
 @Composable
 private fun HomeScreen(
     paddingValues: PaddingValues,
+    ussdAvailable: Boolean,
+    callPermissionGranted: Boolean,
     onSendMoney: () -> Unit,
+    onScanQr: () -> Unit,
+    onRecipients: () -> Unit,
     onHistory: () -> Unit,
+    onSettings: () -> Unit,
     onCheckBalance: () -> Unit,
     onMiniStatement: () -> Unit,
     onUpiPinMenu: () -> Unit,
@@ -452,11 +621,19 @@ private fun HomeScreen(
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Offline UPI")
                 Text("Cellular network required. Mobile data not required.")
+                Text("USSD availability: ${if (ussdAvailable) "Available" else "Unavailable"}")
+                Text("Call permission: ${if (callPermissionGranted) "Granted" else "Required"}")
             }
         }
 
         Button(onClick = onSendMoney, modifier = Modifier.fillMaxWidth()) {
             Text("Send Money")
+        }
+        Button(onClick = onScanQr, modifier = Modifier.fillMaxWidth()) {
+            Text("Scan UPI QR (Paste)")
+        }
+        Button(onClick = onRecipients, modifier = Modifier.fillMaxWidth()) {
+            Text("Recipients")
         }
         Button(onClick = onCheckBalance, modifier = Modifier.fillMaxWidth()) {
             Text("Check Balance")
@@ -470,6 +647,177 @@ private fun HomeScreen(
         Button(onClick = onHistory, modifier = Modifier.fillMaxWidth()) {
             Text("Transaction History")
         }
+        TextButton(onClick = onSettings, modifier = Modifier.fillMaxWidth()) {
+            Text("Settings")
+        }
+    }
+}
+
+@Composable
+private fun QrPayloadScreen(
+    paddingValues: PaddingValues,
+    payload: String,
+    onPayloadChange: (String) -> Unit,
+    onBack: () -> Unit,
+    onApply: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(paddingValues)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("UPI QR Payload")
+        Text("Paste a UPI QR URI like upi://pay?pa=... to parse locally")
+
+        OutlinedTextField(
+            value = payload,
+            onValueChange = onPayloadChange,
+            label = { Text("QR payload") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(150.dp),
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TextButton(onClick = onBack) { Text("Back") }
+            Button(onClick = onApply) { Text("Use this QR") }
+        }
+    }
+}
+
+@Composable
+private fun RecipientsScreen(
+    paddingValues: PaddingValues,
+    recipients: List<SavedRecipient>,
+    nicknameInput: String,
+    recipientInput: String,
+    onNicknameChange: (String) -> Unit,
+    onRecipientInputChange: (String) -> Unit,
+    onSaveCurrent: () -> Unit,
+    onUseRecipient: (SavedRecipient) -> Unit,
+    onToggleFavorite: (SavedRecipient) -> Unit,
+    onDelete: (SavedRecipient) -> Unit,
+    onBack: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(paddingValues)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Saved Recipients")
+
+        OutlinedTextField(
+            value = recipientInput,
+            onValueChange = onRecipientInputChange,
+            label = { Text("Recipient value") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = nicknameInput,
+            onValueChange = onNicknameChange,
+            label = { Text("Nickname (optional)") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        Button(onClick = onSaveCurrent, modifier = Modifier.fillMaxWidth()) {
+            Text("Save Recipient")
+        }
+
+        if (recipients.isEmpty()) {
+            Text("No recipients saved yet")
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(recipients) { item ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(if (item.nickname.isNotBlank()) item.nickname else item.value)
+                            if (item.nickname.isNotBlank()) {
+                                Text(item.value)
+                            }
+                            Text("Favorite: ${if (item.favorite) "Yes" else "No"}")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { onUseRecipient(item) }) { Text("Use") }
+                                TextButton(onClick = { onToggleFavorite(item) }) { Text("Favorite") }
+                                TextButton(onClick = { onDelete(item) }) { Text("Delete") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        TextButton(onClick = onBack) { Text("Back") }
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    paddingValues: PaddingValues,
+    themeMode: AppThemeMode,
+    defaultMethod: RecipientMethod,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    onDefaultMethodChange: (RecipientMethod) -> Unit,
+    onClearLocalData: () -> Unit,
+    onBack: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(paddingValues)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Settings")
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Theme")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onThemeModeChange(AppThemeMode.System) },
+                        enabled = themeMode != AppThemeMode.System,
+                    ) { Text("System") }
+                    Button(
+                        onClick = { onThemeModeChange(AppThemeMode.Light) },
+                        enabled = themeMode != AppThemeMode.Light,
+                    ) { Text("Light") }
+                    Button(
+                        onClick = { onThemeModeChange(AppThemeMode.Dark) },
+                        enabled = themeMode != AppThemeMode.Dark,
+                    ) { Text("Dark") }
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Default recipient method")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { onDefaultMethodChange(RecipientMethod.UpiId) },
+                        enabled = defaultMethod != RecipientMethod.UpiId,
+                    ) { Text("UPI ID") }
+                    Button(
+                        onClick = { onDefaultMethodChange(RecipientMethod.MobileNumber) },
+                        enabled = defaultMethod != RecipientMethod.MobileNumber,
+                    ) { Text("Mobile") }
+                }
+            }
+        }
+
+        Button(onClick = onClearLocalData, modifier = Modifier.fillMaxWidth()) {
+            Text("Clear local data")
+        }
+
+        TextButton(onClick = onBack) { Text("Back") }
     }
 }
 
@@ -668,6 +1016,7 @@ private fun ResultScreen(
 private fun HistoryScreen(
     paddingValues: PaddingValues,
     entries: List<HistoryEntry>,
+    onExport: () -> Unit,
     onBack: () -> Unit,
 ) {
     Column(
@@ -696,7 +1045,10 @@ private fun HistoryScreen(
             }
         }
 
-        TextButton(onClick = onBack) { Text("Back") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = onBack) { Text("Back") }
+            Button(onClick = onExport) { Text("Export CSV") }
+        }
     }
 }
 

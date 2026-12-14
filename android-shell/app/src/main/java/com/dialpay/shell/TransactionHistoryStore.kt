@@ -51,6 +51,28 @@ class TransactionHistoryStore(context: Context) {
         prefs.edit().putString(KEY_ITEMS, array.toString()).apply()
     }
 
+    fun clear() {
+        prefs.edit().remove(KEY_ITEMS).apply()
+    }
+
+    fun toCsv(): String {
+        val rows = mutableListOf("recipient,amount_paise,completed_at_ms,status")
+        load().forEach { item ->
+            rows += listOf(
+                csvEscape(item.recipient),
+                item.amountPaise.toString(),
+                item.completedAtMs.toString(),
+                csvEscape(item.statusText),
+            ).joinToString(",")
+        }
+        return rows.joinToString("\n")
+    }
+
+    private fun csvEscape(value: String): String {
+        val escaped = value.replace("\"", "\"\"")
+        return "\"$escaped\""
+    }
+
     companion object {
         private const val PREFS_NAME = "dialpay_history"
         private const val KEY_ITEMS = "items"
