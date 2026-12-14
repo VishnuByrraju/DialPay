@@ -6,6 +6,10 @@ on:
   push:
     branches: [main, develop]
 
+concurrency:
+  group: dialpay-ci
+  cancel-in-progress: true
+
 jobs:
   rust:
     runs-on: ubuntu-latest
