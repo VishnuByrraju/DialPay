@@ -25,6 +25,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.dialpay.shell.InputValidation
 import com.dialpay.shell.bills.BillItem
+import com.dialpay.shell.bills.BillPaymentInsights
+import com.dialpay.shell.bills.BillPaymentMonthSection
+import com.dialpay.shell.bills.BillPaymentRecord
 import com.dialpay.shell.bills.BillMonthSection
 import com.dialpay.shell.bills.BillPlanner
 import com.dialpay.shell.bills.BillSection
@@ -39,6 +42,9 @@ fun BillsScreen(
     state: BillUiState,
     sections: List<BillSection>,
     monthSections: List<BillMonthSection>,
+    paymentInsights: BillPaymentInsights,
+    paymentMonths: List<BillPaymentMonthSection>,
+    recentPayments: List<BillPaymentRecord>,
     onTitleChange: (String) -> Unit,
     onAmountChange: (String) -> Unit,
     onDueDaysChange: (String) -> Unit,
@@ -190,6 +196,62 @@ fun BillsScreen(
                                 onStartEdit = onStartEdit,
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("Bill payment analytics")
+                Text("Total payments: ${paymentInsights.totalPayments}")
+                Text("Paid volume: ₹${InputValidation.formatRupees(paymentInsights.totalPaidPaise)}")
+                Text("On-time: ${paymentInsights.onTimePayments}")
+                Text("Late: ${paymentInsights.latePayments}")
+                Text("This month paid: ₹${InputValidation.formatRupees(paymentInsights.thisMonthPaidPaise)}")
+                if (paymentInsights.lastPaymentAtMs != null) {
+                    Text("Last payment: ${formatTimestamp(paymentInsights.lastPaymentAtMs)}")
+                }
+            }
+        }
+
+        if (paymentMonths.isNotEmpty()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("Paid by month")
+                    paymentMonths.take(4).forEach { month ->
+                        Text(
+                            "${month.monthLabel}: ₹${InputValidation.formatRupees(month.totalPaise)} · " +
+                                "On-time ${month.onTimeCount} · Late ${month.lateCount}"
+                        )
+                    }
+                }
+            }
+        }
+
+        if (recentPayments.isNotEmpty()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("Recent bill payments")
+                    recentPayments.take(6).forEach { payment ->
+                        val lateLabel = if (payment.daysLate > 0) {
+                            "Late by ${payment.daysLate} day(s)"
+                        } else {
+                            "On-time"
+                        }
+                        Text(
+                            "${payment.billTitle}: ₹${InputValidation.formatRupees(payment.amountPaise)} · " +
+                                "${formatTimestamp(payment.paidAtMs)} · $lateLabel"
+                        )
                     }
                 }
             }

@@ -2,6 +2,7 @@ package com.dialpay.shell.bills
 
 import android.content.Context
 import com.dialpay.shell.BillEntity
+import com.dialpay.shell.BillPaymentEventEntity
 import com.dialpay.shell.DialPayDatabase
 import kotlinx.coroutines.runBlocking
 
@@ -19,8 +20,20 @@ data class BillItem(
     val lastPaidAtMs: Long,
 )
 
+data class BillPaymentRecord(
+    val id: Long = 0,
+    val billId: Long,
+    val billTitle: String,
+    val amountPaise: Long,
+    val paidAtMs: Long,
+    val dueAtMs: Long,
+    val daysLate: Int,
+    val wasRecurring: Boolean,
+)
+
 class BillStore(context: Context) {
     private val dao = DialPayDatabase.get(context).billDao()
+    private val paymentDao = DialPayDatabase.get(context).billPaymentDao()
 
     fun listActive(): List<BillItem> {
         return runBlocking { dao.listActive().map { it.toModel() } }
@@ -101,6 +114,16 @@ class BillStore(context: Context) {
     fun markPaid(id: Long): BillItem? {
         val bill = findById(id) ?: return null
         val paidAt = System.currentTimeMillis()
+        val daysLate = ((paidAt - bill.dueAtMs) / MILLIS_PER_DAY).toInt().coerceAtLeast(0)
+        val paymentRecord = BillPaymentEventEntity(
+            billId = bill.id,
+            billTitle = bill.title,
+            amountPaise = bill.amountPaise,
+            paidAtMs = paidAt,
+            dueAtMs = bill.dueAtMs,
+            daysLate = daysLate,
+            wasRecurring = bill.repeatIntervalDays > 0,
+        )
         return if (bill.repeatIntervalDays > 0) {
             val updated = bill.copy(
                 dueAtMs = BillPlanner.nextDueFrom(bill.dueAtMs, bill.repeatIntervalDays),
@@ -109,11 +132,21 @@ class BillStore(context: Context) {
             )
             runBlocking {
                 dao.insert(updated.toEntity())
+                paymentDao.insert(paymentRecord)
             }
             updated
         } else {
-            runBlocking { dao.deactivate(id) }
+            runBlocking {
+                dao.deactivate(id)
+                paymentDao.insert(paymentRecord)
+            }
             bill.copy(active = false, lastPaidAtMs = paidAt)
+        }
+    }
+
+    fun listPaymentHistory(limit: Int = 200): List<BillPaymentRecord> {
+        return runBlocking {
+            paymentDao.listRecent(limit).map { it.toModel() }
         }
     }
 
@@ -135,7 +168,10 @@ class BillStore(context: Context) {
     }
 
     fun clear() {
-        runBlocking { dao.clear() }
+        runBlocking {
+            dao.clear()
+            paymentDao.clear()
+        }
     }
 
     private fun BillEntity.toModel(): BillItem {
@@ -168,6 +204,23 @@ class BillStore(context: Context) {
             createdAtMs = createdAtMs,
             lastPaidAtMs = lastPaidAtMs,
         )
+    }
+
+    private fun BillPaymentEventEntity.toModel(): BillPaymentRecord {
+        return BillPaymentRecord(
+            id = id,
+            billId = billId,
+            billTitle = billTitle,
+            amountPaise = amountPaise,
+            paidAtMs = paidAtMs,
+            dueAtMs = dueAtMs,
+            daysLate = daysLate,
+            wasRecurring = wasRecurring,
+        )
+    }
+
+    companion object {
+        private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
     }
 }
 

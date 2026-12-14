@@ -21,6 +21,23 @@ data class BillMonthSection(
     val totalPaise: Long,
 )
 
+data class BillPaymentMonthSection(
+    val monthLabel: String,
+    val items: List<BillPaymentRecord>,
+    val totalPaise: Long,
+    val onTimeCount: Int,
+    val lateCount: Int,
+)
+
+data class BillPaymentInsights(
+    val totalPayments: Int,
+    val totalPaidPaise: Long,
+    val onTimePayments: Int,
+    val latePayments: Int,
+    val thisMonthPaidPaise: Long,
+    val lastPaymentAtMs: Long?,
+)
+
 data class BillUiState(
     val editingBillId: Long? = null,
     val titleInput: String = "",
@@ -212,6 +229,58 @@ class BillViewModel(
                 totalPaise = items.sumOf { it.amountPaise },
             )
         }
+    }
+
+    fun paymentHistory(limit: Int = 40): List<BillPaymentRecord> {
+        return repository.listPaymentHistory(limit)
+    }
+
+    fun paymentMonthSections(limit: Int = 200): List<BillPaymentMonthSection> {
+        val payments = repository.listPaymentHistory(limit)
+            .sortedByDescending { it.paidAtMs }
+        if (payments.isEmpty()) return emptyList()
+        val grouped = linkedMapOf<String, MutableList<BillPaymentRecord>>()
+        payments.forEach { payment ->
+            val label = monthLabel(payment.paidAtMs)
+            grouped.getOrPut(label) { mutableListOf() }.add(payment)
+        }
+        return grouped.map { (label, items) ->
+            BillPaymentMonthSection(
+                monthLabel = label,
+                items = items,
+                totalPaise = items.sumOf { it.amountPaise },
+                onTimeCount = items.count { it.daysLate == 0 },
+                lateCount = items.count { it.daysLate > 0 },
+            )
+        }
+    }
+
+    fun paymentInsights(nowMs: Long = System.currentTimeMillis()): BillPaymentInsights {
+        val payments = repository.listPaymentHistory(limit = 500)
+        if (payments.isEmpty()) {
+            return BillPaymentInsights(
+                totalPayments = 0,
+                totalPaidPaise = 0,
+                onTimePayments = 0,
+                latePayments = 0,
+                thisMonthPaidPaise = 0,
+                lastPaymentAtMs = null,
+            )
+        }
+
+        val currentMonth = monthLabel(nowMs)
+        val thisMonthPaid = payments
+            .filter { monthLabel(it.paidAtMs) == currentMonth }
+            .sumOf { it.amountPaise }
+
+        return BillPaymentInsights(
+            totalPayments = payments.size,
+            totalPaidPaise = payments.sumOf { it.amountPaise },
+            onTimePayments = payments.count { it.daysLate == 0 },
+            latePayments = payments.count { it.daysLate > 0 },
+            thisMonthPaidPaise = thisMonthPaid,
+            lastPaymentAtMs = payments.maxOfOrNull { it.paidAtMs },
+        )
     }
 
     private fun monthLabel(ts: Long): String {

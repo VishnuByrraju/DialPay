@@ -44,6 +44,8 @@ MVP scaffold complete:
 - Local insights dashboard for transaction/bill analytics (state mix, monthly spend, due-week exposure)
 - Bill tracker calendar-style month grouping (toggle between urgency buckets and month sections)
 - Feature screen modularization into dedicated Compose files (`screens/HomeScreen`, `screens/RecipientsScreen`, `screens/BillsScreen`, `screens/AnalyticsScreen`)
+- Bill payment history ledger + analytics (on-time/late counts, paid-by-month totals, recent payment timeline), stored fully local
+- Additional screen decomposition for maintainability (`screens/QrScanScreen`, `screens/SettingsScreen`, `screens/PaymentScreens`, `screens/HistoryScreens`)
 
 ## Repository layout
 

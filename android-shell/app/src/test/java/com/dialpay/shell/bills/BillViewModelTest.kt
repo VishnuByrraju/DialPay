@@ -95,8 +95,77 @@ class BillViewModelTest {
         assertEquals(130_000L, months.sumOf { it.totalPaise })
     }
 
+    @Test
+    fun paymentInsights_reports_paid_metrics() {
+        val repo = FakeBillRepository()
+        repo.seedPayments(
+            BillPaymentRecord(
+                id = 1,
+                billId = 1,
+                billTitle = "Rent",
+                amountPaise = 100_000,
+                paidAtMs = 10_000L,
+                dueAtMs = 9_000L,
+                daysLate = 1,
+                wasRecurring = true,
+            ),
+            BillPaymentRecord(
+                id = 2,
+                billId = 2,
+                billTitle = "Power",
+                amountPaise = 20_000,
+                paidAtMs = 11_000L,
+                dueAtMs = 11_000L,
+                daysLate = 0,
+                wasRecurring = false,
+            ),
+        )
+
+        val vm = BillViewModel(repo)
+        val insights = vm.paymentInsights(nowMs = 10_500L)
+
+        assertEquals(2, insights.totalPayments)
+        assertEquals(120_000L, insights.totalPaidPaise)
+        assertEquals(1, insights.onTimePayments)
+        assertEquals(1, insights.latePayments)
+    }
+
+    @Test
+    fun paymentMonthSections_groups_paid_history() {
+        val repo = FakeBillRepository()
+        repo.seedPayments(
+            BillPaymentRecord(
+                id = 1,
+                billId = 1,
+                billTitle = "Rent",
+                amountPaise = 80_000,
+                paidAtMs = 1_000L,
+                dueAtMs = 1_000L,
+                daysLate = 0,
+                wasRecurring = true,
+            ),
+            BillPaymentRecord(
+                id = 2,
+                billId = 2,
+                billTitle = "Internet",
+                amountPaise = 10_000,
+                paidAtMs = 2_000L,
+                dueAtMs = 2_000L,
+                daysLate = 0,
+                wasRecurring = false,
+            ),
+        )
+
+        val vm = BillViewModel(repo)
+        val sections = vm.paymentMonthSections()
+
+        assertTrue(sections.isNotEmpty())
+        assertEquals(90_000L, sections.sumOf { it.totalPaise })
+    }
+
     private class FakeBillRepository : BillRepository {
         private val bills = mutableListOf<BillItem>()
+        private val payments = mutableListOf<BillPaymentRecord>()
         private var nextId = 1L
 
         fun seed(vararg items: BillItem) {
@@ -105,7 +174,16 @@ class BillViewModelTest {
             nextId = (items.maxOfOrNull { it.id } ?: 0L) + 1L
         }
 
+        fun seedPayments(vararg items: BillPaymentRecord) {
+            payments.clear()
+            payments.addAll(items)
+        }
+
         override fun listActive(): List<BillItem> = bills.filter { it.active }.toList()
+
+        override fun listPaymentHistory(limit: Int): List<BillPaymentRecord> {
+            return payments.sortedByDescending { it.paidAtMs }.take(limit)
+        }
 
         override fun create(
             title: String,
@@ -163,6 +241,16 @@ class BillViewModelTest {
             if (index < 0) return null
             val updated = bills[index].copy(active = false, lastPaidAtMs = 2_000L)
             bills[index] = updated
+            payments += BillPaymentRecord(
+                id = payments.size + 1L,
+                billId = updated.id,
+                billTitle = updated.title,
+                amountPaise = updated.amountPaise,
+                paidAtMs = 2_000L,
+                dueAtMs = updated.dueAtMs,
+                daysLate = 0,
+                wasRecurring = updated.repeatIntervalDays > 0,
+            )
             return updated
         }
 
@@ -180,6 +268,7 @@ class BillViewModelTest {
 
         override fun clear() {
             bills.clear()
+            payments.clear()
         }
     }
 }

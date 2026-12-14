@@ -2,6 +2,7 @@ package com.dialpay.shell.bills
 
 interface BillRepository {
     fun listActive(): List<BillItem>
+    fun listPaymentHistory(limit: Int = 200): List<BillPaymentRecord>
 
     fun create(
         title: String,
@@ -35,6 +36,10 @@ class LocalBillRepository(
     private val scheduler: BillReminderScheduler,
 ) : BillRepository {
     override fun listActive(): List<BillItem> = store.listActive()
+
+    override fun listPaymentHistory(limit: Int): List<BillPaymentRecord> {
+        return store.listPaymentHistory(limit)
+    }
 
     override fun create(
         title: String,
