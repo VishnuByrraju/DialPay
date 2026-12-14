@@ -167,6 +167,7 @@ private fun DialPayApp(
     var pendingQuickCode by rememberSaveable { mutableStateOf("") }
     var pendingQuickTitle by rememberSaveable { mutableStateOf("") }
     var recipientNickname by rememberSaveable { mutableStateOf("") }
+    var historyQuery by rememberSaveable { mutableStateOf("") }
 
     val trace = remember { mutableStateListOf<String>() }
     val historyEntries = remember { mutableStateListOf<HistoryEntry>() }
@@ -390,11 +391,22 @@ private fun DialPayApp(
                 paddingValues = paddingValues,
                 ussdAvailable = ussdBridge.canAttemptUssd(),
                 callPermissionGranted = hasCallPermission(context),
+                recentRecipients = savedRecipients.take(3),
                 onSendMoney = { screenName = DialPayScreen.Send.name },
                 onScanQr = { screenName = DialPayScreen.Qr.name },
                 onRecipients = { screenName = DialPayScreen.Recipients.name },
                 onHistory = { screenName = DialPayScreen.History.name },
                 onSettings = { screenName = DialPayScreen.Settings.name },
+                onQuickRecipient = {
+                    recipient = it.value
+                    methodName = if (InputValidation.isVpa(it.value)) {
+                        RecipientMethod.UpiId.name
+                    } else {
+                        RecipientMethod.MobileNumber.name
+                    }
+                    settingsStore.saveDefaultMethod(methodName)
+                    screenName = DialPayScreen.Send.name
+                },
                 onCheckBalance = {
                     startQuickUssd(
                         title = "Balance check",
@@ -506,6 +518,8 @@ private fun DialPayApp(
             DialPayScreen.History -> HistoryScreen(
                 paddingValues = paddingValues,
                 entries = historyEntries,
+                query = historyQuery,
+                onQueryChange = { historyQuery = it },
                 onExport = { exportHistoryCsv() },
                 onBack = { screenName = DialPayScreen.Home.name }
             )
@@ -601,11 +615,13 @@ private fun HomeScreen(
     paddingValues: PaddingValues,
     ussdAvailable: Boolean,
     callPermissionGranted: Boolean,
+    recentRecipients: List<SavedRecipient>,
     onSendMoney: () -> Unit,
     onScanQr: () -> Unit,
     onRecipients: () -> Unit,
     onHistory: () -> Unit,
     onSettings: () -> Unit,
+    onQuickRecipient: (SavedRecipient) -> Unit,
     onCheckBalance: () -> Unit,
     onMiniStatement: () -> Unit,
     onUpiPinMenu: () -> Unit,
@@ -623,6 +639,19 @@ private fun HomeScreen(
                 Text("Cellular network required. Mobile data not required.")
                 Text("USSD availability: ${if (ussdAvailable) "Available" else "Unavailable"}")
                 Text("Call permission: ${if (callPermissionGranted) "Granted" else "Required"}")
+            }
+        }
+
+        if (recentRecipients.isNotEmpty()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Recent recipients")
+                    recentRecipients.forEach { item ->
+                        TextButton(onClick = { onQuickRecipient(item) }) {
+                            Text(if (item.nickname.isNotBlank()) item.nickname else item.value)
+                        }
+                    }
+                }
             }
         }
 
@@ -1016,9 +1045,23 @@ private fun ResultScreen(
 private fun HistoryScreen(
     paddingValues: PaddingValues,
     entries: List<HistoryEntry>,
+    query: String,
+    onQueryChange: (String) -> Unit,
     onExport: () -> Unit,
     onBack: () -> Unit,
 ) {
+    val filteredEntries = remember(entries, query) {
+        val needle = query.trim().lowercase()
+        if (needle.isBlank()) {
+            entries
+        } else {
+            entries.filter {
+                it.recipient.lowercase().contains(needle) ||
+                    it.statusText.lowercase().contains(needle)
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1028,11 +1071,19 @@ private fun HistoryScreen(
     ) {
         Text("Local history")
 
-        if (entries.isEmpty()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            label = { Text("Search history") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+
+        if (filteredEntries.isEmpty()) {
             Text("No transactions yet")
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(entries) { item ->
+                items(filteredEntries) { item ->
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("Recipient: ${item.recipient}")
