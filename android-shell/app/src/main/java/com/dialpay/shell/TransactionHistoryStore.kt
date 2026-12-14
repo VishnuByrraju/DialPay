@@ -4,10 +4,14 @@ import android.content.Context
 import kotlinx.coroutines.runBlocking
 
 data class HistoryEntry(
+    val id: Long = 0,
     val recipient: String,
     val amountPaise: Long,
     val completedAtMs: Long,
-    val statusText: String
+    val state: TransactionState = TransactionState.Unknown,
+    val statusText: String,
+    val simLabel: String = "Auto",
+    val responseSummary: String = "",
 )
 
 class TransactionHistoryStore(
@@ -28,10 +32,15 @@ class TransactionHistoryStore(
         return runBlocking {
             historyDao.list().map {
                 HistoryEntry(
+                    id = it.id,
                     recipient = it.recipient,
                     amountPaise = it.amountPaise,
                     completedAtMs = it.completedAtMs,
+                    state = runCatching { TransactionState.valueOf(it.state) }
+                        .getOrElse { TransactionState.Unknown },
                     statusText = it.statusText,
+                    simLabel = it.simLabel,
+                    responseSummary = it.responseSummary,
                 )
             }
         }
@@ -41,13 +50,23 @@ class TransactionHistoryStore(
         runBlocking {
             historyDao.insert(
                 HistoryEntity(
+                    id = entry.id,
                     recipient = entry.recipient,
                     amountPaise = entry.amountPaise,
                     completedAtMs = entry.completedAtMs,
+                    state = entry.state.name,
                     statusText = entry.statusText,
+                    simLabel = entry.simLabel,
+                    responseSummary = entry.responseSummary,
                 )
             )
             historyDao.trimTo(maxItems)
+        }
+    }
+
+    fun updateState(id: Long, state: TransactionState, statusText: String) {
+        runBlocking {
+            historyDao.updateState(id = id, state = state.name, statusText = statusText)
         }
     }
 
@@ -58,13 +77,17 @@ class TransactionHistoryStore(
     }
 
     fun toCsv(): String {
-        val rows = mutableListOf("recipient,amount_paise,completed_at_ms,status")
+        val rows = mutableListOf("id,recipient,amount_paise,completed_at_ms,state,status,sim,response_summary")
         load().forEach { item ->
             rows += listOf(
+                item.id.toString(),
                 csvEscape(item.recipient),
                 item.amountPaise.toString(),
                 item.completedAtMs.toString(),
+                item.state.name,
                 csvEscape(item.statusText),
+                csvEscape(item.simLabel),
+                csvEscape(item.responseSummary),
             ).joinToString(",")
         }
         return rows.joinToString("\n")

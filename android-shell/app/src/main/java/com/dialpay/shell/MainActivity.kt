@@ -32,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +50,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.fragment.app.FragmentActivity
+import com.dialpay.shell.history.HistoryViewModel
+import com.dialpay.shell.history.LocalHistoryRepository
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -75,7 +79,9 @@ private enum class RecipientMethod {
 private data class UssdRunResult(
     val success: Boolean,
     val message: String,
+    val historyState: TransactionState,
     val historyStatus: String,
+    val responseSummary: String,
     val trace: List<String>,
 )
 
@@ -176,7 +182,6 @@ private fun DialPayApp(
     var pendingQuickCode by rememberSaveable { mutableStateOf("") }
     var pendingQuickTitle by rememberSaveable { mutableStateOf("") }
     var recipientNickname by rememberSaveable { mutableStateOf("") }
-    var historyQuery by rememberSaveable { mutableStateOf("") }
     var preferredSubscriptionId by rememberSaveable {
         mutableStateOf(settingsStore.loadPreferredSubscriptionId())
     }
@@ -189,6 +194,11 @@ private fun DialPayApp(
     val savedRecipients = remember { mutableStateListOf<SavedRecipient>() }
     val simSubscriptions = remember { mutableStateListOf<SimSubscription>() }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val historyRepository = remember { LocalHistoryRepository(historyStore) }
+    val historyViewModel: HistoryViewModel = viewModel(
+        factory = HistoryViewModel.Factory(historyRepository)
+    )
+    val historyUiState by historyViewModel.uiState.collectAsState()
 
     LaunchedEffect(appLockEnabled) {
         appLockCoordinator.setEnabled(appLockEnabled)
@@ -213,7 +223,7 @@ private fun DialPayApp(
 
     fun refreshHistory() {
         historyEntries.clear()
-        historyEntries.addAll(historyStore.load())
+        historyEntries.addAll(historyRepository.list())
         secureSnapshotStore.saveHistorySnapshot(historyEntries.toList())
     }
 
@@ -259,12 +269,15 @@ private fun DialPayApp(
         trace.addAll(runResult.trace)
         statusMessage = runResult.message
 
-        historyStore.prepend(
+        historyRepository.add(
             HistoryEntry(
                 recipient = recipient.trim(),
                 amountPaise = InputValidation.amountToPaise(amount) ?: 0L,
                 completedAtMs = System.currentTimeMillis(),
+                state = runResult.historyState,
                 statusText = runResult.historyStatus,
+                simLabel = formatSelectedSimLabel(preferredSubscriptionId, simSubscriptions),
+                responseSummary = runResult.responseSummary,
             )
         )
         recipientStore.touch(recipient.trim())
@@ -452,21 +465,34 @@ private fun DialPayApp(
     }
 
     fun clearLocalData() {
-        historyStore.clear()
+        historyRepository.clear()
         recipientStore.clear()
         secureSnapshotStore.clear()
         refreshHistory()
         refreshRecipients()
+        historyViewModel.selectHistory(null)
+        historyViewModel.setQuery("")
         statusMessage = "Local history and recipients were cleared"
         screenName = DialPayScreen.Result.name
     }
 
     fun exportHistoryCsv() {
-        val csv = historyStore.toCsv()
         trace.clear()
-        trace += csv.lines().take(40)
+        trace += historyViewModel.exportPreviewLines(limit = 40)
         statusMessage = "History CSV generated in-app preview"
         screenName = DialPayScreen.Result.name
+    }
+
+    fun reconcileHistoryState(entryId: Long, state: TransactionState) {
+        val label = when (state) {
+            TransactionState.Confirmed -> "Manually marked confirmed"
+            TransactionState.Failed -> "Manually marked failed"
+            TransactionState.Pending -> "Manually marked pending"
+            TransactionState.Attempted -> "Manually marked attempted"
+            TransactionState.Unknown -> "Manually marked unknown"
+        }
+        historyRepository.updateState(entryId, state, label)
+        refreshHistory()
     }
 
     val screen = runCatching { DialPayScreen.valueOf(screenName) }
@@ -641,8 +667,11 @@ private fun DialPayApp(
             DialPayScreen.History -> HistoryScreen(
                 paddingValues = paddingValues,
                 entries = historyEntries,
-                query = historyQuery,
-                onQueryChange = { historyQuery = it },
+                query = historyUiState.query,
+                selectedHistoryId = historyUiState.selectedHistoryId,
+                onQueryChange = { historyViewModel.setQuery(it) },
+                onSelectEntry = { historyViewModel.selectHistory(it) },
+                onReconcile = { id, state -> reconcileHistoryState(id, state) },
                 onExport = { exportHistoryCsv() },
                 onBack = { screenName = DialPayScreen.Home.name }
             )
@@ -745,20 +774,35 @@ private suspend fun runSendMoneyFlow(
             }
         }
 
+        val classification = TransactionOutcomeClassifier.classify(
+            trace = trace,
+            flowCompleted = true,
+            usedManualFallback = false,
+        )
+
         UssdRunResult(
             success = true,
-            message = "USSD steps were sent. Check your bank's final confirmation message.",
-            historyStatus = "Pending verification",
+            message = classification.label,
+            historyState = classification.state,
+            historyStatus = classification.label,
+            responseSummary = summarizeTraceResponses(trace),
             trace = trace,
         )
     } catch (error: Throwable) {
         trace += "Auto-flow failed: ${error.message ?: "unknown error"}"
         trace += "Opened dialer fallback for manual completion"
         ussdBridge.launchDialerFallback("*99#")
+        val classification = TransactionOutcomeClassifier.classify(
+            trace = trace,
+            flowCompleted = false,
+            usedManualFallback = true,
+        )
         UssdRunResult(
             success = false,
             message = "Automatic USSD control failed. Continue manually in dialer.",
-            historyStatus = "Manual fallback",
+            historyState = classification.state,
+            historyStatus = classification.label,
+            responseSummary = summarizeTraceResponses(trace),
             trace = trace,
         )
     }
@@ -1308,7 +1352,10 @@ private fun HistoryScreen(
     paddingValues: PaddingValues,
     entries: List<HistoryEntry>,
     query: String,
+    selectedHistoryId: Long?,
     onQueryChange: (String) -> Unit,
+    onSelectEntry: (Long?) -> Unit,
+    onReconcile: (Long, TransactionState) -> Unit,
     onExport: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -1322,6 +1369,10 @@ private fun HistoryScreen(
                     it.statusText.lowercase().contains(needle)
             }
         }
+    }
+
+    val selectedEntry = remember(filteredEntries, selectedHistoryId) {
+        filteredEntries.firstOrNull { it.id == selectedHistoryId }
     }
 
     Column(
@@ -1348,10 +1399,61 @@ private fun HistoryScreen(
                 items(filteredEntries) { item ->
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("ID: ${item.id}")
                             Text("Recipient: ${item.recipient}")
                             Text("Amount: ₹${InputValidation.formatRupees(item.amountPaise)}")
+                            Text("State: ${item.state.name}")
                             Text("Status: ${item.statusText}")
+                            Text("SIM: ${item.simLabel}")
                             Text("When: ${formatTimestamp(item.completedAtMs)}")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = {
+                                    val next = if (selectedHistoryId == item.id) null else item.id
+                                    onSelectEntry(next)
+                                }) {
+                                    Text(if (selectedHistoryId == item.id) "Hide details" else "Details")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (selectedEntry != null) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Reconciliation")
+                    Text("Recipient: ${selectedEntry.recipient}")
+                    Text("Current state: ${selectedEntry.state.name}")
+                    if (selectedEntry.responseSummary.isNotBlank()) {
+                        Text("Bank response summary: ${selectedEntry.responseSummary}")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            onReconcile(selectedEntry.id, TransactionState.Confirmed)
+                        }) {
+                            Text("Confirm")
+                        }
+                        Button(onClick = {
+                            onReconcile(selectedEntry.id, TransactionState.Failed)
+                        }) {
+                            Text("Fail")
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            onReconcile(selectedEntry.id, TransactionState.Pending)
+                        }) {
+                            Text("Set Pending")
+                        }
+                        TextButton(onClick = {
+                            onReconcile(selectedEntry.id, TransactionState.Unknown)
+                        }) {
+                            Text("Set Unknown")
                         }
                     }
                 }

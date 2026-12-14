@@ -29,6 +29,8 @@ MVP scaffold complete:
 - Biometric app lock flow and encrypted local history snapshot (Android Keystore via EncryptedSharedPreferences)
 - CameraX + ML Kit QR scanning screen wired into UPI URI payment prefill flow
 - Dual-SIM preference selection in Settings with subscription-aware USSD requests
+- Transaction-state model (`Attempted`, `Pending`, `Confirmed`, `Failed`, `Unknown`) with response classification heuristics
+- History reconciliation details UI with manual state correction and SIM/response context
 
 ## Repository layout
 

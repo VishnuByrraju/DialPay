@@ -2,6 +2,7 @@ package com.dialpay.shell
 
 import android.content.Context
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.runBlocking
 
@@ -11,8 +12,21 @@ internal object LegacyDataMigration {
     fun parseLegacyHistory(raw: String?): List<HistoryEntry> {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching {
-            val type = object : TypeToken<List<HistoryEntry>>() {}.type
-            gson.fromJson<List<HistoryEntry>>(raw, type) ?: emptyList()
+            val array = JsonParser.parseString(raw).asJsonArray
+            array.mapNotNull { item ->
+                val obj = item.asJsonObject
+                val recipient = obj.get("recipient")?.asString ?: return@mapNotNull null
+                val amountPaise = obj.get("amountPaise")?.asLong ?: 0L
+                val completedAtMs = obj.get("completedAtMs")?.asLong ?: 0L
+                val statusText = obj.get("statusText")?.asString ?: ""
+                HistoryEntry(
+                    recipient = recipient,
+                    amountPaise = amountPaise,
+                    completedAtMs = completedAtMs,
+                    state = TransactionState.Unknown,
+                    statusText = statusText,
+                )
+            }
         }.getOrDefault(emptyList())
     }
 
@@ -44,7 +58,10 @@ internal object LegacyDataMigration {
                             recipient = it.recipient,
                             amountPaise = it.amountPaise,
                             completedAtMs = it.completedAtMs,
+                            state = it.state.name,
                             statusText = it.statusText,
+                            simLabel = it.simLabel,
+                            responseSummary = it.responseSummary,
                         )
                     }
                 )
