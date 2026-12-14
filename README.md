@@ -1,0 +1,85 @@
+# DialPay
+
+DialPay is an offline-first Android payment client that acts as a modern UI over India’s existing `*99#` USSD UPI rails.
+
+This repository is Rust-first:
+
+- Rust for domain logic, UI model, storage, and FFI contract
+- Minimal Android Kotlin shell only for platform APIs (USSD, permissions, lifecycle)
+- No server required for MVP
+
+## Status
+
+MVP scaffold complete:
+
+- USSD session engine with tests
+- Encrypted local journal with tests
+- Proprietary Rust UI model
+- FFI bridge crate for Android integration
+- CLI demo for end-to-end local flow
+- CI + release workflows
+- Compose Android app with multi-screen payment flow
+- Gradle wrapper included for reproducible Android builds
+
+## Repository layout
+
+```text
+DialPay/
+  android-shell/              # Minimal Android bridge shell (Kotlin)
+  crates/
+    dialpay-core/             # USSD flow engine, parser, validation
+    dialpay-storage/          # Encrypted local transaction journal
+    dialpay-ui/               # Proprietary Rust UI model + design tokens
+    dialpay-ffi/              # C ABI/JNI-friendly bridge
+    dialpay-cli/              # Local demo binary
+  .github/workflows/          # CI and release pipelines
+  docs/                       # Architecture and release docs
+```
+
+## Build and test
+
+Prerequisites:
+
+- Rust stable toolchain
+- Android SDK/NDK only for mobile package builds
+
+Commands:
+
+```bash
+cargo fmt --all
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace
+cargo run -p dialpay-cli -- demo
+
+# Android (after Java + SDK setup)
+cd android-shell
+./gradlew assembleDebug bundleDebug testDebugUnitTest
+```
+
+## Android integration
+
+The app uses Android public telephony API to trigger USSD:
+
+- `TelephonyManager.sendUssdRequest()` for supported flows
+- Fallback to dialer intent for manual interaction
+
+The Kotlin shell is intentionally small and keeps product logic in Rust.
+
+## Security notes
+
+- Local transaction journal is encrypted at rest
+- UPI PIN is never persisted
+- No internet permission needed for core USSD mode
+
+## OSS process
+
+- Branching: `main`, `develop`, `feature/*`, `release/*`, `hotfix/*`
+- Conventional commits
+- Pull request review + required CI checks
+- SemVer release tags: `vX.Y.Z`
+
+See `CONTRIBUTING.md` and `docs/RELEASE.md`.
+
+For Android packaging details, see `docs/ANDROID_BUILD.md`.
+For branch and PR workflow, see `docs/GIT_FLOW.md`.
+
