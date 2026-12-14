@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.migration.Migration
 import androidx.room.OnConflictStrategy
@@ -33,6 +34,18 @@ data class RecipientEntity(
     val lastUsedMs: Long,
 )
 
+@Entity(
+    tableName = "history_audit_events",
+    indices = [Index("historyId")],
+)
+data class HistoryAuditEventEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val historyId: Long,
+    val eventType: String,
+    val message: String,
+    val createdAtMs: Long,
+)
+
 @Dao
 interface HistoryDao {
     @Query("SELECT * FROM history_entries ORDER BY completedAtMs DESC LIMIT :limit")
@@ -42,7 +55,7 @@ interface HistoryDao {
     suspend fun findById(id: Long): HistoryEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insert(entry: HistoryEntity)
+    suspend fun insert(entry: HistoryEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(entries: List<HistoryEntity>)
@@ -81,14 +94,33 @@ interface RecipientDao {
     suspend fun clear()
 }
 
+@Dao
+interface HistoryAuditDao {
+    @Query("SELECT * FROM history_audit_events WHERE historyId = :historyId ORDER BY createdAtMs DESC, id DESC")
+    suspend fun listForHistory(historyId: Long): List<HistoryAuditEventEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(event: HistoryAuditEventEntity)
+
+    @Query("DELETE FROM history_audit_events WHERE historyId = :historyId")
+    suspend fun clearForHistory(historyId: Long)
+
+    @Query("DELETE FROM history_audit_events")
+    suspend fun clearAll()
+
+    @Query("DELETE FROM history_audit_events WHERE historyId NOT IN (SELECT id FROM history_entries)")
+    suspend fun deleteOrphans()
+}
+
 @Database(
-    entities = [HistoryEntity::class, RecipientEntity::class],
-    version = 2,
+    entities = [HistoryEntity::class, RecipientEntity::class, HistoryAuditEventEntity::class],
+    version = 3,
     exportSchema = false,
 )
 abstract class DialPayDatabase : RoomDatabase() {
     abstract fun historyDao(): HistoryDao
     abstract fun recipientDao(): RecipientDao
+    abstract fun historyAuditDao(): HistoryAuditDao
 
     companion object {
         @Volatile
@@ -100,7 +132,7 @@ abstract class DialPayDatabase : RoomDatabase() {
                     context.applicationContext,
                     DialPayDatabase::class.java,
                     "dialpay_local.db",
-                ).addMigrations(MIGRATION_1_2)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build().also { INSTANCE = it }
             }
         }
@@ -110,6 +142,23 @@ abstract class DialPayDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE history_entries ADD COLUMN state TEXT NOT NULL DEFAULT 'Unknown'")
                 db.execSQL("ALTER TABLE history_entries ADD COLUMN simLabel TEXT NOT NULL DEFAULT 'Auto'")
                 db.execSQL("ALTER TABLE history_entries ADD COLUMN responseSummary TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS history_audit_events (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "historyId INTEGER NOT NULL, " +
+                        "eventType TEXT NOT NULL, " +
+                        "message TEXT NOT NULL, " +
+                        "createdAtMs INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_history_audit_events_historyId " +
+                        "ON history_audit_events(historyId)"
+                )
             }
         }
     }

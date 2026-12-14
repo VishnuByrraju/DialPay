@@ -52,6 +52,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.fragment.app.FragmentActivity
+import com.dialpay.shell.history.HistoryDetailViewModel
 import com.dialpay.shell.history.HistoryViewModel
 import com.dialpay.shell.history.LocalHistoryRepository
 import com.dialpay.shell.payment.BridgeUssdSessionRepository
@@ -192,10 +193,14 @@ private fun DialPayApp(
     val historyViewModel: HistoryViewModel = viewModel(
         factory = HistoryViewModel.Factory(historyRepository)
     )
+    val historyDetailViewModel: HistoryDetailViewModel = viewModel(
+        factory = HistoryDetailViewModel.Factory(historyRepository)
+    )
     val paymentViewModel: PaymentViewModel = viewModel(
         factory = PaymentViewModel.Factory(ussdRepository, paymentFlowRunner)
     )
     val historyUiState by historyViewModel.uiState.collectAsState()
+    val historyDetailUiState by historyDetailViewModel.uiState.collectAsState()
     val paymentUiState by paymentViewModel.uiState.collectAsState()
 
     LaunchedEffect(appLockEnabled) {
@@ -277,7 +282,7 @@ private fun DialPayApp(
         trace.addAll(runResult.trace)
         statusMessage = runResult.message
 
-        historyRepository.add(
+        val insertedHistoryId = historyRepository.add(
             HistoryEntry(
                 recipient = recipient.trim(),
                 amountPaise = InputValidation.amountToPaise(amount) ?: 0L,
@@ -288,6 +293,13 @@ private fun DialPayApp(
                 responseSummary = runResult.responseSummary,
             )
         )
+        if (insertedHistoryId > 0) {
+            historyRepository.addAuditEvent(
+                historyId = insertedHistoryId,
+                type = HistoryAuditType.Created,
+                message = "Created with state ${runResult.historyState.name}: ${runResult.historyStatus}",
+            )
+        }
         recipientStore.touch(recipient.trim())
         refreshHistory()
         refreshRecipients()
@@ -468,6 +480,7 @@ private fun DialPayApp(
         refreshHistory()
         refreshRecipients()
         historyViewModel.selectHistory(null)
+        historyDetailViewModel.setNoteInput("")
         historyViewModel.setQuery("")
         statusMessage = "Local history and recipients were cleared"
         screenName = DialPayScreen.Result.name
@@ -491,18 +504,6 @@ private fun DialPayApp(
         }
         settingsStore.saveDefaultMethod(methodName)
         screenName = DialPayScreen.Send.name
-    }
-
-    fun reconcileHistoryState(entryId: Long, state: TransactionState) {
-        val label = when (state) {
-            TransactionState.Confirmed -> "Manually marked confirmed"
-            TransactionState.Failed -> "Manually marked failed"
-            TransactionState.Pending -> "Manually marked pending"
-            TransactionState.Attempted -> "Manually marked attempted"
-            TransactionState.Unknown -> "Manually marked unknown"
-        }
-        historyRepository.updateState(entryId, state, label)
-        refreshHistory()
     }
 
     val screen = runCatching { DialPayScreen.valueOf(screenName) }
@@ -683,6 +684,7 @@ private fun DialPayApp(
                 onSelectEntry = { historyViewModel.selectHistory(it) },
                 onOpenDetail = {
                     historyViewModel.selectHistory(it)
+                    historyDetailViewModel.open(it)
                     screenName = DialPayScreen.HistoryDetail.name
                 },
                 onExport = { exportHistoryCsv() },
@@ -690,7 +692,7 @@ private fun DialPayApp(
             )
 
             DialPayScreen.HistoryDetail -> {
-                val detailEntry = historyEntries.firstOrNull { it.id == historyUiState.selectedHistoryId }
+                val detailEntry = historyDetailUiState.entry
                 if (detailEntry == null) {
                     HistoryDetailMissingScreen(
                         paddingValues = paddingValues,
@@ -700,9 +702,21 @@ private fun DialPayApp(
                     HistoryDetailScreen(
                         paddingValues = paddingValues,
                         entry = detailEntry,
-                        onRetry = { retryFromHistory(detailEntry) },
+                        auditEvents = historyDetailUiState.auditEvents,
+                        noteInput = historyDetailUiState.noteInput,
+                        onNoteChange = { historyDetailViewModel.setNoteInput(it) },
+                        onAddNote = {
+                            statusMessage = historyDetailViewModel.addNote()
+                            refreshHistory()
+                        },
+                        onRetry = {
+                            historyDetailViewModel.recordRetryPrefill()
+                            refreshHistory()
+                            retryFromHistory(detailEntry)
+                        },
                         onReconcile = { state ->
-                            reconcileHistoryState(detailEntry.id, state)
+                            statusMessage = historyDetailViewModel.reconcile(state)
+                            refreshHistory()
                             screenName = DialPayScreen.History.name
                         },
                         onBack = { screenName = DialPayScreen.History.name },
@@ -1390,6 +1404,10 @@ private fun HistoryDetailMissingScreen(
 private fun HistoryDetailScreen(
     paddingValues: PaddingValues,
     entry: HistoryEntry,
+    auditEvents: List<HistoryAuditEvent>,
+    noteInput: String,
+    onNoteChange: (String) -> Unit,
+    onAddNote: () -> Unit,
     onRetry: () -> Unit,
     onReconcile: (TransactionState) -> Unit,
     onBack: () -> Unit,
@@ -1414,6 +1432,37 @@ private fun HistoryDetailScreen(
                 Text("When: ${formatTimestamp(entry.completedAtMs)}")
                 if (entry.responseSummary.isNotBlank()) {
                     Text("Bank response summary: ${entry.responseSummary}")
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Audit timeline")
+                if (auditEvents.isEmpty()) {
+                    Text("No audit events yet")
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(170.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(auditEvents) { event ->
+                            Text("${formatTimestamp(event.createdAtMs)} · ${event.type.name} · ${event.message}")
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = noteInput,
+                    onValueChange = onNoteChange,
+                    label = { Text("Add audit note") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Button(onClick = onAddNote, modifier = Modifier.fillMaxWidth()) {
+                    Text("Save note")
                 }
             }
         }

@@ -14,11 +14,27 @@ data class HistoryEntry(
     val responseSummary: String = "",
 )
 
+enum class HistoryAuditType {
+    Created,
+    Reconciled,
+    RetryPrefill,
+    Note,
+}
+
+data class HistoryAuditEvent(
+    val id: Long = 0,
+    val historyId: Long,
+    val type: HistoryAuditType,
+    val message: String,
+    val createdAtMs: Long,
+)
+
 class TransactionHistoryStore(
     context: Context,
     settingsStore: SettingsStore,
 ) {
     private val historyDao = DialPayDatabase.get(context).historyDao()
+    private val auditDao = DialPayDatabase.get(context).historyAuditDao()
 
     init {
         LegacyDataMigration.migrateHistoryIfNeeded(
@@ -46,9 +62,27 @@ class TransactionHistoryStore(
         }
     }
 
-    fun prepend(entry: HistoryEntry, maxItems: Int = 50) {
-        runBlocking {
-            historyDao.insert(
+    fun findById(id: Long): HistoryEntry? {
+        return runBlocking {
+            historyDao.findById(id)?.let {
+                HistoryEntry(
+                    id = it.id,
+                    recipient = it.recipient,
+                    amountPaise = it.amountPaise,
+                    completedAtMs = it.completedAtMs,
+                    state = runCatching { TransactionState.valueOf(it.state) }
+                        .getOrElse { TransactionState.Unknown },
+                    statusText = it.statusText,
+                    simLabel = it.simLabel,
+                    responseSummary = it.responseSummary,
+                )
+            }
+        }
+    }
+
+    fun prepend(entry: HistoryEntry, maxItems: Int = 50): Long {
+        return runBlocking {
+            val insertedId = historyDao.insert(
                 HistoryEntity(
                     id = entry.id,
                     recipient = entry.recipient,
@@ -61,6 +95,8 @@ class TransactionHistoryStore(
                 )
             )
             historyDao.trimTo(maxItems)
+            auditDao.deleteOrphans()
+            insertedId
         }
     }
 
@@ -73,6 +109,42 @@ class TransactionHistoryStore(
     fun clear() {
         runBlocking {
             historyDao.clear()
+            auditDao.clearAll()
+        }
+    }
+
+    fun loadAuditEvents(historyId: Long): List<HistoryAuditEvent> {
+        return runBlocking {
+            auditDao.listForHistory(historyId).map {
+                HistoryAuditEvent(
+                    id = it.id,
+                    historyId = it.historyId,
+                    type = runCatching { HistoryAuditType.valueOf(it.eventType) }
+                        .getOrElse { HistoryAuditType.Note },
+                    message = it.message,
+                    createdAtMs = it.createdAtMs,
+                )
+            }
+        }
+    }
+
+    fun appendAuditEvent(
+        historyId: Long,
+        type: HistoryAuditType,
+        message: String,
+        createdAtMs: Long = System.currentTimeMillis(),
+    ) {
+        val trimmed = message.trim()
+        if (trimmed.isEmpty()) return
+        runBlocking {
+            auditDao.insert(
+                HistoryAuditEventEntity(
+                    historyId = historyId,
+                    eventType = type.name,
+                    message = trimmed,
+                    createdAtMs = createdAtMs,
+                )
+            )
         }
     }
 

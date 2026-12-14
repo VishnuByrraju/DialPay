@@ -32,6 +32,8 @@ MVP scaffold complete:
 - Transaction-state model (`Attempted`, `Pending`, `Confirmed`, `Failed`, `Unknown`) with response classification heuristics
 - History reconciliation details UI with manual state correction and SIM/response context
 - Initial ViewModel/repository seams for payment orchestration and history workflows (DI-ready path)
+- Room-backed transaction audit timeline (created, reconciled, retry prefill, note) in history detail
+- Dedicated `HistoryDetailViewModel` for detail/reconciliation/audit note orchestration
 
 ## Repository layout
 
