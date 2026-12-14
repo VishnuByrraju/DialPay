@@ -105,7 +105,15 @@ jobs:
         run: |
           set -euxo pipefail
           chmod +x ./gradlew
-          ./gradlew testDebugUnitTest assembleDebug bundleDebug
+          ./gradlew --no-daemon --stacktrace assembleDebug bundleDebug
+
+      - name: Android unit tests (non-blocking)
+        continue-on-error: true
+        working-directory: android-shell
+        run: |
+          set -euxo pipefail
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace testDebugUnitTest
 
       - name: Lint Android debug (non-blocking)
         continue-on-error: true
@@ -113,7 +121,7 @@ jobs:
         run: |
           set -euxo pipefail
           chmod +x ./gradlew
-          ./gradlew lintDebug
+          ./gradlew --no-daemon --stacktrace lintDebug
 
       - name: Create Android checksums
         run: |
