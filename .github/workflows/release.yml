@@ -48,6 +48,14 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android packages
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
@@ -64,9 +72,28 @@ jobs:
       - name: Build native libraries
         run: ./scripts/build-rust-android.sh
 
-      - name: Build Android packages
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Android debug packages
         working-directory: android-shell
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleRelease bundleRelease
+          ./gradlew testDebugUnitTest assembleDebug bundleDebug lintDebug
+
+      - name: Create Android checksums
+        run: |
+          mkdir -p android-dist
+          cp android-shell/app/build/outputs/apk/debug/app-debug.apk android-dist/
+          cp android-shell/app/build/outputs/bundle/debug/app-debug.aab android-dist/
+          cd android-dist
+          sha256sum * > SHA256SUMS-ANDROID.txt
+
+      - name: Upload Android release artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            android-dist/app-debug.apk
+            android-dist/app-debug.aab
+            android-dist/SHA256SUMS-ANDROID.txt
 
